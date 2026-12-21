@@ -1,0 +1,294 @@
+#!/usr/bin/env python3
+"""Gom tin nổi bật 7 ngày gần nhất từ các nguồn miễn phí, ghi ra site/feed.json.
+
+Chỉ dùng thư viện chuẩn của Python. Mỗi nguồn lỗi thì bỏ qua, không làm hỏng cả lần chạy.
+"""
+import html
+import json
+import os
+import re
+import sys
+import time
+import urllib.parse
+import urllib.request
+import xml.etree.ElementTree as ET
+from datetime import datetime, timedelta, timezone
+
+DAYS = 7
+NOW = datetime.now(timezone.utc)
+SINCE = NOW - timedelta(days=DAYS)
+OUT = os.path.join(os.path.dirname(__file__), "..", "site", "feed.json")
+UA = "newsfeed-pages/1.0 (+https://github.com)"
+GH_TOKEN = os.environ.get("GITHUB_TOKEN", "")
+PER_TAB = 30
+
+# Từ khoá để phân loại tin vào tab
+BRANDS = r"gpt|o\d|claude|opus|sonnet|haiku|fable|gemini|gemma|llama|qwen|deepseek|mistral|mixtral|magistral|kimi|grok|phi|nemotron|glm|minimax|olmo|command[- ]?r|granite|muse|ergo"
+RE = lambda p: re.compile(p, re.I)
+MODEL_STRONG = RE(rf"\b({BRANDS})[- ]?v?\d|\bopen[- ]?weights?\b|\b(language|foundation|frontier|reasoning|embedding|vision|speech|video|image|diffusion|world) models?\b|\bllms?\b|\bbenchmarks?\b|\b\d+(\.\d+)?b (params|parameters)\b|\btext-to-(image|video|speech)\b|\bnew model\b|\bmodel (release|card|weights)\b")
+MODEL_WEAK = RE(rf"\b({BRANDS})\b")
+MODEL_CTX = RE(r"\b(model|release[sd]?|launch(es|ed)?|introduc(es|ing)|weights|benchmark|parameters|context window|tokens?)\b")
+ECO_STRONG = RE(r"\bmcp\b|model context protocol|\bagent ?skills?\b|\bclaude skills?\b|\bskills?\.md\b|\bagents\.md\b|\ba2a\b|\bclaude code (plugin|hook|skill)s?\b|\bsubagents?\b")
+ECO_WEAK = RE(r"\b(plugins?|marketplace|extensions?|hooks?|skills?)\b")
+TOOLS = RE(r"\b(copilot|cursor|codex|claude code|gemini cli|windsurf|cline|aider|devin|coding agents?|ai agents?|agentic|vibe[- ]?cod\w*|ai[- ]coding|ai code review|kiro|antigravity|opencode|replit|lovable|bolt\.new|v0|jules|amp code|zed)\b")
+AI_RE = RE(r"\b(ai|llms?|gpt|claude|gemini|openai|anthropic|agents?|copilot|ml|neural|mcp|inference|prompt\w*|chatgpt|rag)\b")
+
+
+def classify(text, default=None):
+    """Trả về tab phù hợp nhất theo từ khoá."""
+    ai = bool(AI_RE.search(text))
+    if ECO_STRONG.search(text) or (ai and ECO_WEAK.search(text)):
+        return "eco"
+    if MODEL_STRONG.search(text) or (MODEL_WEAK.search(text) and MODEL_CTX.search(text)):
+        return "models"
+    if TOOLS.search(text) or (ai and re.search(r"\b(sdk|api|cli|ide|editor|terminal|developers?)\b", text, re.I)):
+        return "tools"
+    if default:
+        return default
+    return "tools" if ai or MODEL_WEAK.search(text) else "tech"
+
+
+def log(*a):
+    print(*a, file=sys.stderr)
+
+
+def get(url, headers=None, timeout=25):
+    h = {"User-Agent": UA, "Accept": "*/*"}
+    h.update(headers or {})
+    req = urllib.request.Request(url, headers=h)
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return r.read()
+
+
+def get_json(url, headers=None):
+    return json.loads(get(url, headers).decode("utf-8", "replace"))
+
+
+def clean(text, n=280):
+    text = html.unescape(re.sub(r"<[^>]+>", " ", text or ""))
+    text = re.sub(r"\s+", " ", text).strip()
+    return text if len(text) <= n else text[: n - 1].rsplit(" ", 1)[0] + "…"
+
+
+def parse_date(s):
+    if not s:
+        return None
+    s = s.strip()
+    for fmt in ("%a, %d %b %Y %H:%M:%S %z", "%a, %d %b %Y %H:%M:%S %Z", "%a, %d %b %Y %H:%M %z"):
+        try:
+            d = datetime.strptime(s, fmt)
+            return d if d.tzinfo else d.replace(tzinfo=timezone.utc)
+        except ValueError:
+            pass
+    try:
+        d = datetime.fromisoformat(s.replace("Z", "+00:00"))
+        return d if d.tzinfo else d.replace(tzinfo=timezone.utc)
+    except ValueError:
+        return None
+
+
+def item(title, url, date, source, summary="", score=0, tab=None, kind="news", **meta):
+    """meta: pts, cmt, hn (link thảo luận), stars, lang, likes, dl, task, tags"""
+    it = {"t": clean(title, 200), "u": url, "d": date.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%MZ"),
+          "src": source, "s": clean(summary), "score": score, "tab": tab, "kind": kind}
+    it.update({k: v for k, v in meta.items() if v not in (None, "", 0, [])})
+    return it
+
+
+# ---------- Nguồn ----------
+
+def hacker_news():
+    out = []
+    since = int(SINCE.timestamp())
+    for page in range(3):
+        q = urllib.parse.urlencode({"tags": "story", "numericFilters": f"created_at_i>{since},points>80",
+                                    "hitsPerPage": 100, "page": page})
+        data = get_json(f"https://hn.algolia.com/api/v1/search?{q}")
+        for h in data.get("hits", []):
+            title = h.get("title") or ""
+            url = h.get("url") or f"https://news.ycombinator.com/item?id={h['objectID']}"
+            d = datetime.fromtimestamp(h["created_at_i"], timezone.utc)
+            pts, com = h.get("points", 0), h.get("num_comments", 0)
+            out.append(item(title, url, d, "Hacker News", "", score=pts, tab=classify(title),
+                            pts=pts, cmt=com, hn=f"https://news.ycombinator.com/item?id={h['objectID']}"))
+        if page + 1 >= data.get("nbPages", 0):
+            break
+    return out
+
+
+def lobsters():
+    out = []
+    for path in ("hottest.json", "page/2.json"):
+        for s in get_json(f"https://lobste.rs/{path}"):
+            d = parse_date(s.get("created_at"))
+            if not d or d < SINCE:
+                continue
+            title, tags = s.get("title", ""), " ".join(s.get("tags", []))
+            out.append(item(title, s.get("url") or s.get("short_id_url"), d, "Lobsters", "",
+                            score=s.get("score", 0) * 3, tab=classify(title + " " + tags),
+                            pts=s.get("score", 0), cmt=s.get("comment_count", 0), hn=s.get("short_id_url"),
+                            tags=s.get("tags", [])[:4]))
+    return out
+
+
+def huggingface_models():
+    out = []
+    data = get_json("https://huggingface.co/api/models?sort=trendingScore&direction=-1&limit=60&full=false")
+    for m in data:
+        d = parse_date(m.get("createdAt"))
+        if not d or d < NOW - timedelta(days=21):  # model mới (3 tuần) đang trending trong tuần
+            continue
+        mid = m.get("id") or m.get("modelId")
+        if re.search(r"gguf|awq|gptq|mlx|exl2|bnb|\b\d-?bit|uncensored|abliterated|quant|fp8|nvfp4", mid, re.I):
+            continue  # bỏ bản lượng tử hoá / bản sao, giữ model gốc
+        task = m.get("pipeline_tag") or "model"
+        out.append(item(f"{mid}", f"https://huggingface.co/{mid}", d, "Hugging Face", "",
+                        score=m.get("likes", 0), tab="models", kind="model",
+                        likes=m.get("likes", 0), dl=m.get("downloads", 0), task=task))
+    return out
+
+
+def github_repos():
+    out = []
+    since = SINCE.strftime("%Y-%m-%d")
+    headers = {"Accept": "application/vnd.github+json"}
+    if GH_TOKEN:
+        headers["Authorization"] = f"Bearer {GH_TOKEN}"
+    queries = {
+        "eco": ["topic:mcp", "topic:mcp-server", "topic:claude-code", "topic:agent-skills", "topic:claude-skills",
+                "mcp server in:name,description"],
+        "tools": ["topic:ai-coding", "topic:coding-agent", "topic:llm-tools"],
+        "models": ["topic:llm topic:inference"],
+    }
+    seen = set()
+    for tab, qs in queries.items():
+        for q in qs:
+            url = "https://api.github.com/search/repositories?" + urllib.parse.urlencode(
+                {"q": f"{q} created:>={since}", "sort": "stars", "order": "desc", "per_page": 15})
+            try:
+                data = get_json(url, headers)
+            except Exception as e:  # rate limit hoặc lỗi tạm thời
+                log("github", q, e)
+                continue
+            for r in data.get("items", []):
+                if r["full_name"] in seen or r.get("stargazers_count", 0) < 15:
+                    continue
+                seen.add(r["full_name"])
+                d = parse_date(r.get("created_at"))
+                out.append(item(r["full_name"], r["html_url"], d, "GitHub", r.get("description") or "",
+                                score=r["stargazers_count"], tab=tab, kind="repo",
+                                stars=r["stargazers_count"], lang=r.get("language")))
+            time.sleep(2)
+    return out
+
+
+def devto():
+    out = []
+    for tag in ("ai", "mcp", "llm"):
+        for a in get_json(f"https://dev.to/api/articles?tag={tag}&top={DAYS}&per_page=20",
+                          {"Accept": "application/vnd.forem.api-v1+json", "User-Agent": "Mozilla/5.0 (newsfeed bot)"}):
+            d = parse_date(a.get("published_at"))
+            if not d or d < SINCE:
+                continue
+            title = a.get("title", "")
+            out.append(item(title, a["url"], d, "DEV", a.get("description", ""),
+                            score=a.get("positive_reactions_count", 0), tab=classify(title + " " + " ".join(a.get("tag_list", [])), "tools"),
+                            likes=a.get("positive_reactions_count", 0), cmt=a.get("comments_count", 0)))
+    return out
+
+
+# RSS/Atom: (tên, url, tab mặc định hoặc None để tự phân loại, điểm cơ bản)
+FEEDS = [
+    ("OpenAI", "https://openai.com/news/rss.xml", "models", 400),
+    ("Google AI Blog", "https://blog.google/technology/ai/rss/", "models", 300),
+    ("Google DeepMind", "https://deepmind.google/discover/blog/rss.xml", "models", 350),
+    ("Hugging Face Blog", "https://huggingface.co/blog/feed.xml", "models", 200),
+    ("Simon Willison", "https://simonwillison.net/atom/entries/", None, 150),
+    ("GitHub Changelog", "https://github.blog/changelog/feed/", "tools", 150),
+    ("GitHub Blog", "https://github.blog/feed/", None, 200),
+    ("VS Code", "https://code.visualstudio.com/feed.xml", "tools", 250),
+    ("Cloudflare Blog", "https://blog.cloudflare.com/rss/", "tech", 200),
+    ("Node.js", "https://nodejs.org/en/feed/blog.xml", "tech", 250),
+    ("Go Blog", "https://go.dev/blog/feed.atom", "tech", 300),
+    ("Rust Blog", "https://blog.rust-lang.org/feed.xml", "tech", 300),
+    ("Python Insider", "https://pythoninsider.blogspot.com/feeds/posts/default", "tech", 250),
+    ("InfoQ", "https://feed.infoq.com/", None, 100),
+    ("The Register DevOps", "https://www.theregister.com/software/devops/headlines.atom", "tech", 100),
+    ("MCP Blog", "https://blog.modelcontextprotocol.io/index.xml", "eco", 400),
+]
+NS = {"a": "http://www.w3.org/2005/Atom"}
+
+
+def rss(name, url, tab, base):
+    out = []
+    root = ET.fromstring(get(url))
+    entries = root.findall(".//item") or root.findall(".//a:entry", NS)
+    for e in entries[:60]:
+        def t(*tags):
+            for tg in tags:
+                x = e.find(tg, NS)
+                if x is not None and (x.text or "").strip():
+                    return x.text.strip()
+            return ""
+        title = t("title", "a:title")
+        link = t("link")
+        if not link:
+            le = e.find("a:link[@rel='alternate']", NS) or e.find("a:link", NS)
+            link = le.get("href") if le is not None else ""
+        d = parse_date(t("pubDate", "a:published", "a:updated", "{http://purl.org/dc/elements/1.1/}date"))
+        if not title or not link.startswith("http") or not d or d < SINCE or d > NOW + timedelta(days=1):
+            continue
+        summary = t("description", "a:summary", "a:content")
+        out.append(item(title, link, d, name, summary, score=base, tab=tab or classify(title + " " + summary[:300])))
+    return out
+
+
+def main():
+    jobs = [("Hacker News", hacker_news), ("Lobsters", lobsters), ("Hugging Face", huggingface_models),
+            ("GitHub", github_repos), ("DEV", devto)]
+    jobs += [(n, (lambda n=n, u=u, t=t, b=b: rss(n, u, t, b))) for n, u, t, b in FEEDS]
+    items, status = [], {}
+    for name, fn in jobs:
+        try:
+            got = fn()
+            items += got
+            status[name] = len(got)
+            log(f"ok   {name}: {len(got)}")
+        except Exception as e:
+            status[name] = f"lỗi: {type(e).__name__}"
+            log(f"fail {name}: {e}")
+
+    # Bỏ trùng theo URL (giữ bản điểm cao hơn)
+    by_url = {}
+    for it in items:
+        key = re.sub(r"[?#].*$", "", it["u"]).rstrip("/").lower()
+        if key not in by_url or it["score"] > by_url[key]["score"]:
+            by_url[key] = it
+    tabs = {"tech": [], "models": [], "tools": [], "eco": []}
+    for it in by_url.values():
+        tabs.setdefault(it.pop("tab") or "tech", []).append(it)
+    for k in tabs:
+        # Xen kẽ các nguồn để một nguồn (vd. GitHub stars) không lấn át cả tab
+        groups = {}
+        for it in sorted(tabs[k], key=lambda x: x["score"], reverse=True):
+            groups.setdefault(it["src"], []).append(it)
+        order = sorted(groups.values(), key=lambda g: -g[0]["score"])
+        mixed = []
+        while len(mixed) < PER_TAB and any(order):
+            for g in order:
+                if g and len(mixed) < PER_TAB:
+                    mixed.append(g.pop(0))
+        tabs[k] = mixed
+
+    if sum(len(v) for v in tabs.values()) < 10:
+        log("Quá ít tin, giữ nguyên feed.json cũ")
+        sys.exit(1)
+    os.makedirs(os.path.dirname(OUT), exist_ok=True)
+    with open(OUT, "w", encoding="utf-8") as f:
+        json.dump({"generatedAt": NOW.strftime("%Y-%m-%dT%H:%M:%SZ"), "from": SINCE.strftime("%Y-%m-%d"),
+                   "to": NOW.strftime("%Y-%m-%d"), "sources": status, "tabs": tabs}, f, ensure_ascii=False)
+    log("tổng:", {k: len(v) for k, v in tabs.items()})
+
+
+if __name__ == "__main__":
+    main()
