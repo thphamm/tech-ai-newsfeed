@@ -23,13 +23,29 @@ GH_TOKEN = os.environ.get("GITHUB_TOKEN", "")
 PER_TAB = 30
 
 # Từ khoá để phân loại tin vào tab
-KW = {
-    "models": r"\b(gpt-?\d|o\d-|claude|opus|sonnet|haiku|fable|gemini|gemma|llama|qwen|deepseek|mistral|mixtral|kimi|grok|phi-?\d|nemotron|glm|minimax|open[- ]?weights?|llm|language model|foundation model|benchmark|text-to-(image|video|speech)|diffusion|multimodal|reasoning model|new model|model release)\b",
-    "tools": r"\b(copilot|cursor|codex|claude code|gemini cli|windsurf|cline|aider|zed|jetbrains ai|devin|coding agent|ai agent|agentic|vibe cod|ai coding|code review|sdk|api|ide|cli|kiro|antigravity|opencode|replit|lovable|bolt\.new|v0)\b",
-    "eco": r"\b(mcp|model context protocol|agent skills?|claude skills?|skills?\.md|plugins?|marketplace|extensions?|hooks?|subagents?|a2a|agents\.md|tool calling|function calling)\b",
-}
-AI_RE = re.compile(r"\b(ai|llm|gpt|claude|gemini|openai|anthropic|model|agent|copilot|ml|neural|mcp)\b", re.I)
-KW_RE = {k: re.compile(v, re.I) for k, v in KW.items()}
+BRANDS = r"gpt|o\d|claude|opus|sonnet|haiku|fable|gemini|gemma|llama|qwen|deepseek|mistral|mixtral|magistral|kimi|grok|phi|nemotron|glm|minimax|olmo|command[- ]?r|granite|muse|ergo"
+RE = lambda p: re.compile(p, re.I)
+MODEL_STRONG = RE(rf"\b({BRANDS})[- ]?v?\d|\bopen[- ]?weights?\b|\b(language|foundation|frontier|reasoning|embedding|vision|speech|video|image|diffusion|world) models?\b|\bllms?\b|\bbenchmarks?\b|\b\d+(\.\d+)?b (params|parameters)\b|\btext-to-(image|video|speech)\b|\bnew model\b|\bmodel (release|card|weights)\b")
+MODEL_WEAK = RE(rf"\b({BRANDS})\b")
+MODEL_CTX = RE(r"\b(model|release[sd]?|launch(es|ed)?|introduc(es|ing)|weights|benchmark|parameters|context window|tokens?)\b")
+ECO_STRONG = RE(r"\bmcp\b|model context protocol|\bagent ?skills?\b|\bclaude skills?\b|\bskills?\.md\b|\bagents\.md\b|\ba2a\b|\bclaude code (plugin|hook|skill)s?\b|\bsubagents?\b")
+ECO_WEAK = RE(r"\b(plugins?|marketplace|extensions?|hooks?|skills?)\b")
+TOOLS = RE(r"\b(copilot|cursor|codex|claude code|gemini cli|windsurf|cline|aider|devin|coding agents?|ai agents?|agentic|vibe[- ]?cod\w*|ai[- ]coding|ai code review|kiro|antigravity|opencode|replit|lovable|bolt\.new|v0|jules|amp code|zed)\b")
+AI_RE = RE(r"\b(ai|llms?|gpt|claude|gemini|openai|anthropic|agents?|copilot|ml|neural|mcp|inference|prompt\w*|chatgpt|rag)\b")
+
+
+def classify(text, default=None):
+    """Trả về tab phù hợp nhất theo từ khoá."""
+    ai = bool(AI_RE.search(text))
+    if ECO_STRONG.search(text) or (ai and ECO_WEAK.search(text)):
+        return "eco"
+    if MODEL_STRONG.search(text) or (MODEL_WEAK.search(text) and MODEL_CTX.search(text)):
+        return "models"
+    if TOOLS.search(text) or (ai and re.search(r"\b(sdk|api|cli|ide|editor|terminal|developers?)\b", text, re.I)):
+        return "tools"
+    if default:
+        return default
+    return "tools" if ai or MODEL_WEAK.search(text) else "tech"
 
 
 def log(*a):
@@ -71,22 +87,12 @@ def parse_date(s):
         return None
 
 
-def item(title, url, date, source, summary="", score=0, tab=None, kind="news"):
-    return {"t": clean(title, 200), "u": url, "d": date.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%MZ"),
-            "src": source, "s": clean(summary), "score": score, "tab": tab, "kind": kind}
-
-
-def classify(text, default=None):
-    """Trả về tab phù hợp nhất theo từ khoá."""
-    if KW_RE["eco"].search(text):
-        return "eco"
-    if KW_RE["models"].search(text):
-        return "models"
-    if KW_RE["tools"].search(text) and AI_RE.search(text):
-        return "tools"
-    if default:
-        return default
-    return "tech" if not AI_RE.search(text) else "tools"
+def item(title, url, date, source, summary="", score=0, tab=None, kind="news", **meta):
+    """meta: pts, cmt, hn (link thảo luận), stars, lang, likes, dl, task, tags"""
+    it = {"t": clean(title, 200), "u": url, "d": date.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%MZ"),
+          "src": source, "s": clean(summary), "score": score, "tab": tab, "kind": kind}
+    it.update({k: v for k, v in meta.items() if v not in (None, "", 0, [])})
+    return it
 
 
 # ---------- Nguồn ----------
@@ -103,9 +109,8 @@ def hacker_news():
             url = h.get("url") or f"https://news.ycombinator.com/item?id={h['objectID']}"
             d = datetime.fromtimestamp(h["created_at_i"], timezone.utc)
             pts, com = h.get("points", 0), h.get("num_comments", 0)
-            out.append(item(title, url, d, "Hacker News",
-                            f"{pts} điểm · {com} bình luận · thảo luận: https://news.ycombinator.com/item?id={h['objectID']}",
-                            score=pts, tab=classify(title)))
+            out.append(item(title, url, d, "Hacker News", "", score=pts, tab=classify(title),
+                            pts=pts, cmt=com, hn=f"https://news.ycombinator.com/item?id={h['objectID']}"))
         if page + 1 >= data.get("nbPages", 0):
             break
     return out
@@ -119,9 +124,10 @@ def lobsters():
             if not d or d < SINCE:
                 continue
             title, tags = s.get("title", ""), " ".join(s.get("tags", []))
-            out.append(item(title, s.get("url") or s.get("short_id_url"), d, "Lobsters",
-                            f"Tag: {tags} · {s.get('score', 0)} điểm", score=s.get("score", 0) * 3,
-                            tab=classify(title + " " + tags)))
+            out.append(item(title, s.get("url") or s.get("short_id_url"), d, "Lobsters", "",
+                            score=s.get("score", 0) * 3, tab=classify(title + " " + tags),
+                            pts=s.get("score", 0), cmt=s.get("comment_count", 0), hn=s.get("short_id_url"),
+                            tags=s.get("tags", [])[:4]))
     return out
 
 
@@ -136,10 +142,9 @@ def huggingface_models():
         if re.search(r"gguf|awq|gptq|mlx|exl2|bnb|\b\d-?bit|uncensored|abliterated|quant|fp8|nvfp4", mid, re.I):
             continue  # bỏ bản lượng tử hoá / bản sao, giữ model gốc
         task = m.get("pipeline_tag") or "model"
-        out.append(item(f"{mid}", f"https://huggingface.co/{mid}", d,
-                        "Hugging Face trending",
-                        f"Loại: {task} · {m.get('likes', 0)} likes · {m.get('downloads', 0)} lượt tải",
-                        score=m.get("likes", 0), tab="models", kind="model"))
+        out.append(item(f"{mid}", f"https://huggingface.co/{mid}", d, "Hugging Face", "",
+                        score=m.get("likes", 0), tab="models", kind="model",
+                        likes=m.get("likes", 0), dl=m.get("downloads", 0), task=task))
     return out
 
 
@@ -170,9 +175,9 @@ def github_repos():
                     continue
                 seen.add(r["full_name"])
                 d = parse_date(r.get("created_at"))
-                out.append(item(r["full_name"], r["html_url"], d, "GitHub repo mới",
-                                f"⭐ {r['stargazers_count']} · {r.get('language') or ''} · {r.get('description') or ''}",
-                                score=r["stargazers_count"], tab=tab, kind="repo"))
+                out.append(item(r["full_name"], r["html_url"], d, "GitHub", r.get("description") or "",
+                                score=r["stargazers_count"], tab=tab, kind="repo",
+                                stars=r["stargazers_count"], lang=r.get("language")))
             time.sleep(2)
     return out
 
@@ -180,13 +185,15 @@ def github_repos():
 def devto():
     out = []
     for tag in ("ai", "mcp", "llm"):
-        for a in get_json(f"https://dev.to/api/articles?tag={tag}&top={DAYS}&per_page=20"):
+        for a in get_json(f"https://dev.to/api/articles?tag={tag}&top={DAYS}&per_page=20",
+                          {"Accept": "application/vnd.forem.api-v1+json", "User-Agent": "Mozilla/5.0 (newsfeed bot)"}):
             d = parse_date(a.get("published_at"))
             if not d or d < SINCE:
                 continue
             title = a.get("title", "")
-            out.append(item(title, a["url"], d, "DEV Community", a.get("description", ""),
-                            score=a.get("positive_reactions_count", 0), tab=classify(title + " " + " ".join(a.get("tag_list", [])), "tools")))
+            out.append(item(title, a["url"], d, "DEV", a.get("description", ""),
+                            score=a.get("positive_reactions_count", 0), tab=classify(title + " " + " ".join(a.get("tag_list", [])), "tools"),
+                            likes=a.get("positive_reactions_count", 0), cmt=a.get("comments_count", 0)))
     return out
 
 
@@ -194,9 +201,9 @@ def devto():
 FEEDS = [
     ("OpenAI", "https://openai.com/news/rss.xml", "models", 400),
     ("Google AI Blog", "https://blog.google/technology/ai/rss/", "models", 300),
-    ("Google DeepMind", "https://deepmind.google/blog/rss.xml", "models", 350),
+    ("Google DeepMind", "https://deepmind.google/discover/blog/rss.xml", "models", 350),
     ("Hugging Face Blog", "https://huggingface.co/blog/feed.xml", "models", 200),
-    ("Simon Willison", "https://simonwillison.net/atom/everything/", None, 150),
+    ("Simon Willison", "https://simonwillison.net/atom/entries/", None, 150),
     ("GitHub Changelog", "https://github.blog/changelog/feed/", "tools", 150),
     ("GitHub Blog", "https://github.blog/feed/", None, 200),
     ("VS Code", "https://code.visualstudio.com/feed.xml", "tools", 250),
@@ -208,7 +215,6 @@ FEEDS = [
     ("InfoQ", "https://feed.infoq.com/", None, 100),
     ("The Register DevOps", "https://www.theregister.com/software/devops/headlines.atom", "tech", 100),
     ("MCP Blog", "https://blog.modelcontextprotocol.io/index.xml", "eco", 400),
-    ("LangChain Blog", "https://blog.langchain.com/rss/", "eco", 150),
 ]
 NS = {"a": "http://www.w3.org/2005/Atom"}
 
