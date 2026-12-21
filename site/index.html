@@ -113,6 +113,7 @@ main{max-width:1240px;margin:0 auto;padding:28px 20px 0}
 .card p{margin:0;color:var(--mute);font-size:15px;line-height:1.6;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 .foot{display:flex;align-items:center;gap:8px;margin-top:auto;padding-top:8px;font-size:13.5px;color:var(--mute);white-space:nowrap}
 .foot .s{overflow:hidden;text-overflow:ellipsis}
+.in{align-self:flex-start;font-size:12.5px;font-weight:600;color:var(--acc);background:var(--acc-soft);padding:3px 10px;border-radius:999px}
 .foot .s{font-weight:600;color:var(--ink2)}
 .foot .hn{position:relative;z-index:2;color:var(--acc);font-weight:600;text-decoration:none;display:inline-flex;align-items:center;gap:4px}
 .foot .hn svg.i{width:15px;height:15px}
@@ -177,7 +178,7 @@ footer a{color:var(--ink2)}
       <div class="when" id="when">Đang tải…</div>
     </div>
     <div class="ctrl">
-      <label class="search"><svg class="i"><use href="#i-search"/></svg><span class="sr">Tìm kiếm</span><input type="search" id="q" placeholder="Tìm trong mục này…" autocomplete="off"><kbd>/</kbd></label>
+      <label class="search"><svg class="i"><use href="#i-search"/></svg><span class="sr">Tìm kiếm</span><input type="search" id="q" placeholder="Tìm trong tất cả tin…" autocomplete="off"><kbd>/</kbd></label>
       <div class="seg" role="group" aria-label="Sắp xếp" id="sort"><button data-v="hot">Nổi bật</button><button data-v="new">Mới nhất</button></div>
       <button class="toggle" id="hideRead" aria-pressed="false"><svg class="i"><use href="#i-eye"/></svg>Ẩn tin đã đọc</button>
     </div>
@@ -299,7 +300,7 @@ function coverDoc(i){
  ${txt(20,164,'Đọc bài gốc →',G,10,'start',700)}`;
 }
 function cover(i){
- const body=i.kind==='repo'?coverRepo(i):i.kind==='model'?coverModel(i):(i.src==='Hacker News'||i.src==='Lobsters')?coverDiscuss(i):cur==='eco'?coverHub(i):cur==='tools'?coverTerminal(i):coverDoc(i);
+ const body=i.kind==='repo'?coverRepo(i):i.kind==='model'?coverModel(i):(i.src==='Hacker News'||i.src==='Lobsters')?coverDiscuss(i):(i._tab||cur)==='eco'?coverHub(i):(i._tab||cur)==='tools'?coverTerminal(i):coverDoc(i);
  return `<div class="cover" aria-hidden="true"><svg viewBox="0 0 320 180">${bg}${body}</svg></div>`;
 }
 
@@ -327,6 +328,7 @@ function card(i,idx){
   <div class="body">
    <h3>${okUrl(i.u)?`<a href="${esc(i.u)}" target="_blank" rel="noopener">${esc(i.t)}</a>`:esc(i.t)}</h3>
    ${(i.s||auto(i))?`<p>${esc(i.s||auto(i))}</p>`:''}
+   ${i._tab?`<span class="in">${esc(TABS.find(t=>t.id===i._tab).name)}</span>`:''}
    <div class="foot">${disc?'':`<span class="s">${esc(i.src)}</span><span>·</span>`}<time datetime="${esc(i.d)}">${esc(ago(i.d))}</time>${disc}
     <button class="mark" title="${r?'Bỏ đánh dấu đã đọc':'Đánh dấu đã đọc'}" aria-pressed="${r}">${icon('check')}<span class="sr">Đã đọc</span></button></div>
   </div>
@@ -334,9 +336,11 @@ function card(i,idx){
 }
 function items(){
  const q=$('q').value.trim().toLowerCase();
- let it=(feed?.tabs?.[cur]||[]).slice();
+ // Có từ khoá: tìm trên tất cả các mục, không chỉ mục đang mở
+ let it=q?TABS.flatMap(t=>(feed?.tabs?.[t.id]||[]).map(i=>({...i,_tab:t.id}))):(feed?.tabs?.[cur]||[]).slice();
+ if(q){const seen=new Set();it=it.filter(i=>!seen.has(i.u)&&seen.add(i.u))}
  if(sort==='new')it.sort((a,b)=>String(b.d).localeCompare(String(a.d)));
- if(srcF)it=it.filter(i=>i.src===srcF);
+ if(srcF&&!q)it=it.filter(i=>i.src===srcF);
  if(q)it=it.filter(i=>[i.t,i.s,i.src,i.lang,i.task,...(i.tags||[])].join(' ').toLowerCase().includes(q));
  if(hide)it=it.filter(i=>!read.has(i.u));
  return it;
@@ -359,7 +363,8 @@ function draw(){
  $('hideRead').setAttribute('aria-pressed',hide);
  drawTabs();
  if(!feed)return;
- drawChips();
+ const q=$('q').value.trim();
+ if(q){$('chips').innerHTML='';$('title').textContent='Kết quả tìm kiếm';$('desc').textContent=`Tin có chữ “${q}” trong cả 4 mục.`}else drawChips();
  const it=items();
  if(!it.length){$('list').innerHTML=`<li class="empty"><strong>Không có tin nào khớp</strong>Thử bỏ bớt bộ lọc hoặc từ khoá tìm kiếm.</li>`;$('more').hidden=true;return}
  let h='',last='';

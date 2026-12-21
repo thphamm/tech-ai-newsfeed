@@ -34,9 +34,18 @@ TOOLS = RE(r"\b(copilot|cursor|codex|claude code|gemini cli|windsurf|cline|aider
 AI_RE = RE(r"\b(ai|llms?|gpt|claude|gemini|openai|anthropic|agents?|copilot|ml|neural|mcp|inference|prompt\w*|chatgpt|rag)\b")
 
 
-def classify(text, default=None):
-    """Trả về tab phù hợp nhất theo từ khoá."""
-    ai = bool(AI_RE.search(text))
+AI_DOMAINS = RE(r"(^|\.)(openai\.com|anthropic\.com|claude\.(ai|com)|deepmind\.(google|com)|ai\.google(\.dev)?|blog\.google|huggingface\.co|mistral\.ai|x\.ai|cohere\.com|perplexity\.ai|ai\.meta\.com|llama\.com|qwenlm\.github\.io|deepseek\.com|moonshot\.ai|thinkingmachines\.ai)$")
+
+
+def classify(text, default=None, url=""):
+    """Trả về tab phù hợp nhất theo từ khoá (và tên miền của link nếu có)."""
+    host = urllib.parse.urlparse(url).hostname or "" if url else ""
+    ai = bool(AI_RE.search(text)) or bool(AI_DOMAINS.search(host.removeprefix("www.")))
+    if ai and not AI_RE.search(text):
+        # Tiêu đề quá ngắn nhưng link là của hãng AI: coi như tin AI
+        if MODEL_STRONG.search(text) or MODEL_CTX.search(text):
+            return "models"
+        return default or "tools"
     if ECO_STRONG.search(text) or (ai and ECO_WEAK.search(text)):
         return "eco"
     if MODEL_STRONG.search(text) or (MODEL_WEAK.search(text) and MODEL_CTX.search(text)):
@@ -109,7 +118,7 @@ def hacker_news():
             url = h.get("url") or f"https://news.ycombinator.com/item?id={h['objectID']}"
             d = datetime.fromtimestamp(h["created_at_i"], timezone.utc)
             pts, com = h.get("points", 0), h.get("num_comments", 0)
-            out.append(item(title, url, d, "Hacker News", "", score=pts, tab=classify(title),
+            out.append(item(title, url, d, "Hacker News", "", score=pts, tab=classify(title, url=url),
                             pts=pts, cmt=com, hn=f"https://news.ycombinator.com/item?id={h['objectID']}"))
         if page + 1 >= data.get("nbPages", 0):
             break
@@ -125,7 +134,7 @@ def lobsters():
                 continue
             title, tags = s.get("title", ""), " ".join(s.get("tags", []))
             out.append(item(title, s.get("url") or s.get("short_id_url"), d, "Lobsters", "",
-                            score=s.get("score", 0) * 3, tab=classify(title + " " + tags),
+                            score=s.get("score", 0) * 3, tab=classify(title + " " + tags, url=s.get("url") or ""),
                             pts=s.get("score", 0), cmt=s.get("comment_count", 0), hn=s.get("short_id_url"),
                             tags=s.get("tags", [])[:4]))
     return out
