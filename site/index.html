@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bản tin Tech & AI</title>
+<meta name="description" content="Tin công nghệ và AI nổi bật 7 ngày qua, tự cập nhật mỗi ngày."><meta name="claude:search" content="Bản tin cá nhân tổng hợp tin công nghệ và AI nổi bật trong 7 ngày gần nhất, chia thành các tab: technical mới, model AI mới, công cụ AI cho developer, và hệ sinh thái plugin, skills, MCP. Người đọc chuyển tab, tìm kiếm và đánh dấu đã đọc; dữ liệu tự cập nhật mỗi ngày từ Hacker News, GitHub, Hugging Face và blog chính thức. Giao diện kiểu báo, chữ đậm, nền trắng với khối đỏ cam. Giống một news reader hay newsletter công nghệ hằng tuần.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600&family=Sofia+Sans+Condensed:wght@700;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#120d0b);--ink:light-dark(#111,#f3ece8);--mute:light-dark(#5c5c5c,#b3a7a0);--line:light-dark(#e6e6e6,#2c221e);--acc:#ff4a1c;--accInk:#fff;--chip:light-dark(#f4f1ef,#221915)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Instrument Sans",system-ui,sans-serif;overflow-x:clip}
+a{color:inherit}
+h1,h2,.tab,.lead h3{font-family:"Sofia Sans Condensed","Arial Narrow",sans-serif;font-weight:800;line-height:1.05}
+.wrap{max-width:1240px;margin:0 auto;padding:0 16px}
+header{padding:28px 0 18px}
+.top{display:flex;flex-wrap:wrap;gap:16px;align-items:flex-end;justify-content:space-between}
+h1{font-size:clamp(34px,6vw,52px);margin:0}
+.meta{color:var(--mute);margin:6px 0 0}
+.actions{display:flex;gap:8px;flex-wrap:wrap}
+button{font:600 15px "Instrument Sans",sans-serif;min-height:44px;padding:0 16px;border-radius:999px;border:2px solid var(--ink);background:transparent;color:var(--ink);cursor:pointer}
+button.pri{background:var(--ink);color:var(--bg)}
+button:disabled{opacity:.5;cursor:wait}
+button:focus-visible,a:focus-visible,input:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+nav{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:2px solid var(--ink)}
+.tabs{display:flex;gap:4px;overflow-x:auto;scrollbar-width:none}
+.tab{flex:none;font-size:20px;padding:12px 14px;border:0;border-radius:0;min-height:48px;background:none;border-bottom:5px solid transparent;margin-bottom:-2px}
+.tab[aria-selected=true]{border-bottom-color:var(--acc);color:var(--acc)}
+.tab small{font:600 13px "Instrument Sans",sans-serif;color:var(--mute);margin-left:4px}
+.bar{display:flex;gap:10px;flex-wrap:wrap;align-items:center;padding:16px 0}
+input[type=search]{flex:1 1 220px;font:16px "Instrument Sans",sans-serif;min-height:44px;padding:0 14px;border:2px solid var(--line);border-radius:999px;background:var(--bg);color:var(--ink)}
+label.chk{display:flex;gap:6px;align-items:center;color:var(--mute);font-size:15px;min-height:44px}
+.status{color:var(--mute);font-size:14px;margin:0}
+.status.err{color:var(--acc)}
+.lead{background:var(--acc);color:var(--accInk);padding:clamp(20px,4vw,40px);margin:0 calc(50% - 50vw);padding-inline:max(16px,calc(50vw - 604px))}
+.lead .k{font-weight:600;opacity:.9;font-size:14px}
+.lead h3{font-size:clamp(30px,5vw,48px);margin:8px 0 12px;max-width:22ch}
+.lead h3 a{text-decoration:none}.lead h3 a:hover{text-decoration:underline}
+.lead p{font-size:18px;max-width:62ch;margin:0 0 12px}
+.lead .src{font-size:14px;opacity:.9}
+ol{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,340px),1fr));gap:0 32px}
+li{padding:20px 0;border-bottom:1px solid var(--line);display:flex;flex-direction:column;gap:6px}
+li.read{opacity:.5}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:13px;color:var(--mute)}
+.chip{background:var(--chip);color:var(--ink);padding:2px 8px;border-radius:4px;font-weight:600}
+li h3{margin:0;font-size:19px;line-height:1.25;font-weight:600}
+li h3 a{text-decoration:none}li h3 a:hover{text-decoration:underline;text-decoration-color:var(--acc)}
+li p{margin:0;color:var(--mute);font-size:15.5px}
+.mark{align-self:flex-start;min-height:36px;padding:0 12px;font-size:13px;border-width:1px;border-color:var(--line);color:var(--mute)}
+.empty{grid-column:1/-1;padding:48px 0;color:var(--mute);font-size:18px}
+footer{color:var(--mute);font-size:14px;padding:32px 0 48px}
+@media(prefers-reduced-motion:no-preference){li{transition:opacity .2s}}
+</style>
+</head>
+<body>
+<header class="wrap">
+  <div class="top">
+    <div>
+      <h1>Bản tin Tech &amp; AI</h1>
+      <p class="meta" id="range">Tin nổi bật trong 7 ngày gần nhất</p>
+    </div>
+  </div>
+</header>
+<nav><div class="wrap tabs" role="tablist" id="tabs"></div></nav>
+<main class="wrap">
+  <div class="bar">
+    <input type="search" id="q" placeholder="Tìm trong tab này…" aria-label="Tìm kiếm">
+    <label class="chk"><input type="checkbox" id="hideRead"> Ẩn tin đã đọc</label>
+  </div>
+  <p class="status" id="status" role="status">Đang tải bản tin…</p>
+  <section id="lead"></section>
+  <ol id="list"></ol>
+</main>
+<footer class="wrap"><p>Tự cập nhật mỗi ngày lúc 6:00 sáng (giờ Việt Nam) từ Hacker News, Lobsters, GitHub, Hugging Face, DEV và blog chính thức của các hãng. Tin đã đọc chỉ lưu trên trình duyệt của bạn.</p><p id="sources"></p></footer>
+<script>
+{
+const TABS=[{id:'tech',name:'Technical mới'},{id:'models',name:'Model AI mới'},{id:'tools',name:'Công cụ AI cho dev'},{id:'eco',name:'Plugin, skills & MCP'}];
+const KIND={model:'Model',repo:'Repo',news:''};
+const $=i=>document.getElementById(i);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const okUrl=u=>/^https?:\/\//i.test(String(u||''));
+const vnDate=s=>{const d=new Date(s);return isNaN(d)?'':`${d.getDate()}/${d.getMonth()+1}`};
+const store={get(k,d){try{return JSON.parse(localStorage.getItem(k))??d}catch{return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch{}}};
+let feed=null;
+let cur=location.hash.slice(1);if(!TABS.some(t=>t.id===cur))cur=store.get('nf-tab','models');if(!TABS.some(t=>t.id===cur))cur='models';
+let read=new Set(store.get('nf-read',[]));
+$('hideRead').checked=!!store.get('nf-hide',false);
+const link=(i,cls)=>okUrl(i.u)?`<a href="${esc(i.u)}" target="_blank" rel="noopener">${esc(i.t)}</a>`:esc(i.t);
+const sum=s=>esc(s).replace(/https:\/\/news\.ycombinator\.com\/item\?id=(\d+)/,(m,id)=>`<a href="https://news.ycombinator.com/item?id=${id}" target="_blank" rel="noopener">HN</a>`);
+function draw(){
+ $('tabs').innerHTML=TABS.map(t=>{const n=(feed?.tabs?.[t.id]||[]).length;return `<button class="tab" role="tab" id="t-${t.id}" aria-selected="${t.id===cur}">${esc(t.name)}${n?`<small>${n}</small>`:''}</button>`}).join('');
+ if(!feed)return;
+ const q=$('q').value.trim().toLowerCase(),hide=$('hideRead').checked;
+ let items=(feed.tabs[cur]||[]).slice();
+ if(q)items=items.filter(i=>(i.t+' '+i.s+' '+i.src).toLowerCase().includes(q));
+ if(hide)items=items.filter(i=>!read.has(i.u));
+ if(!items.length){$('lead').innerHTML='';$('list').innerHTML='<li class="empty">Không có tin nào khớp.</li>';return}
+ const [top,...rest]=q||hide?[null,...items]:items;
+ $('lead').innerHTML=top?`<article class="lead"><div class="k">Nổi bật nhất · ${esc(vnDate(top.d))} · ${esc(top.src)}</div><h3>${link(top)}</h3><p>${sum(top.s)}</p></article>`:'';
+ $('list').innerHTML=rest.map(i=>`<li class="${read.has(i.u)?'read':''}" data-u="${esc(i.u)}"><div class="row">${KIND[i.kind]?`<span class="chip">${KIND[i.kind]}</span>`:''}<span class="chip">${esc(i.src)}</span><span>${esc(vnDate(i.d))}</span></div><h3>${link(i)}</h3>${i.s?`<p>${sum(i.s)}</p>`:''}<button class="mark">${read.has(i.u)?'Bỏ đánh dấu':'Đã đọc'}</button></li>`).join('');
+}
+function toggleRead(u,force){if(!u)return;(force??!read.has(u))?read.add(u):read.delete(u);store.set('nf-read',[...read].slice(-1500));draw()}
+$('tabs').addEventListener('click',e=>{const b=e.target.closest('.tab');if(!b)return;cur=b.id.slice(2);store.set('nf-tab',cur);history.replaceState(null,'','#'+cur);$('q').value='';draw()});
+$('tabs').addEventListener('keydown',e=>{if(!/Arrow(Left|Right)/.test(e.key))return;const i=TABS.findIndex(t=>t.id===cur);cur=TABS[(i+(e.key==='ArrowRight'?1:TABS.length-1))%TABS.length].id;draw();$('t-'+cur).focus()});
+addEventListener('hashchange',()=>{const h=location.hash.slice(1);if(TABS.some(t=>t.id===h)){cur=h;draw()}});
+$('q').addEventListener('input',draw);
+$('hideRead').addEventListener('change',()=>{store.set('nf-hide',$('hideRead').checked);draw()});
+$('list').addEventListener('click',e=>{const li=e.target.closest('li[data-u]');if(!li)return;if(e.target.closest('.mark'))toggleRead(li.dataset.u);else if(e.target.closest('h3 a'))toggleRead(li.dataset.u,true)});
+$('lead').addEventListener('click',e=>{const a=e.target.closest('h3 a');if(a)toggleRead(a.getAttribute('href'),true)});
+draw();
+fetch('feed.json',{cache:'no-cache'}).then(r=>{if(!r.ok)throw 0;return r.json()}).then(d=>{
+ feed=d;$('status').textContent='';
+ const g=new Date(d.generatedAt);
+ $('range').textContent=`Tin nổi bật từ ${vnDate(d.from+'T12:00')} đến ${vnDate(d.to+'T12:00')} · cập nhật ${g.toLocaleString('vi-VN',{hour:'2-digit',minute:'2-digit',day:'numeric',month:'numeric'})}`;
+ const bad=Object.entries(d.sources||{}).filter(([k,v])=>typeof v!=='number').map(([k])=>k);
+ $('sources').textContent=bad.length?`Lần cập nhật này không lấy được: ${bad.join(', ')}.`:'';
+ draw();
+}).catch(()=>{$('status').textContent='Chưa tải được bản tin, bạn thử tải lại trang nhé.';$('status').className='status err'});
+}
+</script>
+</body>
+</html>
