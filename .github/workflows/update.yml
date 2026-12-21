@@ -4,7 +4,7 @@ on:
   schedule:
     - cron: "0 23 * * *"   # 6:00 sáng giờ Việt Nam mỗi ngày
   push:
-    branches: [main]
+    branches: [master]
   workflow_dispatch:        # cho phép bấm chạy tay trong tab Actions
 
 permissions:
