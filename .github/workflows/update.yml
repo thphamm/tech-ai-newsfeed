@@ -19,7 +19,7 @@ concurrency:
 jobs:
   build-deploy:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 75
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
@@ -35,8 +35,8 @@ jobs:
             .cache
             ~/.cache/huggingface
             ~/.cache/pip
-          key: vi3-cache-${{ github.run_id }}
-          restore-keys: vi3-cache-
+          key: vi4-cache-${{ github.run_id }}
+          restore-keys: vi4-cache-
       - name: Cài model AI để dịch (chạy trên máy GitHub, miễn phí)
         run: pip install --quiet llama-cpp-python huggingface_hub --extra-index-url https://abetlen.github.io/llama-cpp-python/whl/cpu
       - name: Gom tin 7 ngày

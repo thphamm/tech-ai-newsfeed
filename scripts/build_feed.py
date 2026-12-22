@@ -290,23 +290,46 @@ _llm = None
 LLM_SYSTEM = ("Bạn là biên dịch viên cho một bản tin công nghệ. Dịch đoạn tiếng Anh người dùng gửi sang tiếng Việt "
               "tự nhiên, ngắn gọn, đúng nghĩa. Giữ nguyên tên sản phẩm, tên công ty, tên repo, số liệu và các thuật ngữ "
               "lập trình quen thuộc bằng tiếng Anh (agent, AI agent, coding agent, skill, plugin, repo, pull request, SDK, "
-              "CLI, API, model, open-source, benchmark, prompt, token). Không thêm giải thích. Chỉ trả về bản dịch.")
+              "CLI, API, model, open-source, benchmark, prompt, token). Giữ đúng mọi con số. Viết tiếng Việt có dấu, "
+              "không dùng chữ Trung Quốc. Không thêm giải thích. Chỉ trả về bản dịch.")
+EX_EN = "Five GitHub employees share how they work, what they automate, and how you can build a skill of your own."
+EX_VI = "Năm nhân viên GitHub chia sẻ cách họ làm việc, những gì họ tự động hóa và cách bạn tự xây dựng một skill cho riêng mình."
 
 
 def _llm_translate(texts):
-    """Dịch bằng model AI nhỏ (Qwen2.5 3B) chạy ngay trên máy GitHub Actions bằng llama.cpp."""
+    """Dịch bằng model AI mở (Qwen2.5 7B) chạy ngay trên máy GitHub Actions bằng llama.cpp."""
     global _llm
     if _llm is None:
         from llama_cpp import Llama  # cài trong workflow
-        _llm = Llama.from_pretrained(repo_id="Qwen/Qwen2.5-3B-Instruct-GGUF", filename="qwen2.5-3b-instruct-q4_k_m.gguf",
+        _llm = Llama.from_pretrained(repo_id="bartowski/Qwen2.5-7B-Instruct-GGUF", filename="Qwen2.5-7B-Instruct-Q4_K_M.gguf",
                                      n_ctx=2048, n_threads=os.cpu_count() or 4, verbose=False)
     out = []
     for t in texts:
-        r = _llm.create_chat_completion(messages=[{"role": "system", "content": LLM_SYSTEM}, {"role": "user", "content": t}],
-                                        temperature=0.2, max_tokens=220)
-        vi = r["choices"][0]["message"]["content"].strip().strip('"').strip()
-        out.append(vi if vi else t)
+        vi = ""
+        for temp in (0.1, 0.5):  # thử lại một lần nếu bản dịch không đạt
+            r = _llm.create_chat_completion(messages=[{"role": "system", "content": LLM_SYSTEM},
+                                                      {"role": "user", "content": EX_EN},
+                                                      {"role": "assistant", "content": EX_VI},
+                                                      {"role": "user", "content": t}],
+                                            temperature=temp, max_tokens=240)
+            vi = r["choices"][0]["message"]["content"].strip().strip('"').strip()
+            if good_vi(vi, t):
+                break
+            vi = ""
+        out.append(vi or None)  # None: giữ tiếng Anh
     return out
+
+
+VI_CHARS = re.compile(r"[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]", re.I)
+CJK = re.compile(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]")
+
+
+def good_vi(vi, src):
+    """Loại bản dịch hỏng: lẫn chữ Trung/Nhật/Hàn, thiếu dấu tiếng Việt, hoặc sai số liệu."""
+    if not vi or CJK.search(vi) or len(VI_CHARS.findall(vi)) < max(2, len(vi) // 40):
+        return False
+    nums = set(re.findall(r"\d+(?:[.,]\d+)?", src))
+    return all(n in vi for n in nums)
 
 
 def translate_all(texts):
@@ -320,15 +343,16 @@ def translate_all(texts):
     done, used = 0, {}
     started = time.time()
     for k in range(0, len(todo), 20):
-        if time.time() - started > 25 * 60:  # giới hạn thời gian, phần còn lại để lần sau
+        if time.time() - started > 50 * 60:  # giới hạn thời gian, phần còn lại để lần sau
             log("translate: hết giờ, dịch tiếp lần sau"); break
         b = todo[k:k + 20]
         for name, fn in list(providers):
             try:
                 out = fn(b)
                 for src, vi in zip(b, out):
-                    cache[src] = fix_vi(vi.strip())
-                done += len(b)
+                    if vi:
+                        cache[src] = fix_vi(vi.strip())
+                done += sum(1 for v in out if v)
                 used[name] = used.get(name, 0) + len(b)
                 break
             except Exception as e:
