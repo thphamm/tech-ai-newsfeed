@@ -73,7 +73,7 @@ def get_json(url, headers=None):
     return json.loads(get(url, headers).decode("utf-8", "replace"))
 
 
-def clean(text, n=280):
+def clean(text, n=600):
     text = html.unescape(re.sub(r"<[^>]+>", " ", text or ""))
     text = re.sub(r"\s+", " ", text).strip()
     return text if len(text) <= n else text[: n - 1].rsplit(" ", 1)[0] + "…"
