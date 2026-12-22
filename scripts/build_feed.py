@@ -295,7 +295,9 @@ def _local_model(texts):
     if _mt is None:
         from transformers import MarianMTModel, MarianTokenizer  # cài trong workflow
         name = "Helsinki-NLP/opus-mt-en-vi"
-        _mt = (MarianTokenizer.from_pretrained(name), MarianMTModel.from_pretrained(name))
+        rev = "269d795701557cdd499cb99783085cf9c9a3cd50"  # bản có model.safetensors (refs/pr/2)
+        _mt = (MarianTokenizer.from_pretrained(name, revision=rev),
+               MarianMTModel.from_pretrained(name, revision=rev, use_safetensors=True))
     tok, model = _mt
     out = []
     for k in range(0, len(texts), 8):
