@@ -286,24 +286,26 @@ def _google_batch(texts):
     return out
 
 
-_mt = None
+_llm = None
+LLM_SYSTEM = ("Bạn là biên dịch viên cho một bản tin công nghệ. Dịch đoạn tiếng Anh người dùng gửi sang tiếng Việt "
+              "tự nhiên, ngắn gọn, đúng nghĩa. Giữ nguyên tên sản phẩm, tên công ty, tên repo, số liệu và các thuật ngữ "
+              "lập trình quen thuộc bằng tiếng Anh (agent, AI agent, coding agent, skill, plugin, repo, pull request, SDK, "
+              "CLI, API, model, open-source, benchmark, prompt, token). Không thêm giải thích. Chỉ trả về bản dịch.")
 
 
-def _local_model(texts):
-    """Dịch bằng model mở chạy ngay trên máy GitHub Actions (Helsinki-NLP/opus-mt-en-vi)."""
-    global _mt
-    if _mt is None:
-        from transformers import MarianMTModel, MarianTokenizer  # cài trong workflow
-        name = "Helsinki-NLP/opus-mt-en-vi"
-        rev = "269d795701557cdd499cb99783085cf9c9a3cd50"  # bản có model.safetensors (refs/pr/2)
-        _mt = (MarianTokenizer.from_pretrained(name, revision=rev),
-               MarianMTModel.from_pretrained(name, revision=rev, use_safetensors=True))
-    tok, model = _mt
+def _llm_translate(texts):
+    """Dịch bằng model AI nhỏ (Qwen2.5 3B) chạy ngay trên máy GitHub Actions bằng llama.cpp."""
+    global _llm
+    if _llm is None:
+        from llama_cpp import Llama  # cài trong workflow
+        _llm = Llama.from_pretrained(repo_id="Qwen/Qwen2.5-3B-Instruct-GGUF", filename="qwen2.5-3b-instruct-q4_k_m.gguf",
+                                     n_ctx=2048, n_threads=os.cpu_count() or 4, verbose=False)
     out = []
-    for k in range(0, len(texts), 8):
-        enc = tok(texts[k:k + 8], return_tensors="pt", padding=True, truncation=True, max_length=256)
-        gen = model.generate(**enc, max_new_tokens=256, num_beams=2)
-        out += tok.batch_decode(gen, skip_special_tokens=True)
+    for t in texts:
+        r = _llm.create_chat_completion(messages=[{"role": "system", "content": LLM_SYSTEM}, {"role": "user", "content": t}],
+                                        temperature=0.2, max_tokens=220)
+        vi = r["choices"][0]["message"]["content"].strip().strip('"').strip()
+        out.append(vi if vi else t)
     return out
 
 
@@ -314,9 +316,12 @@ def translate_all(texts):
     except Exception:
         cache = {}
     todo = [t for t in dict.fromkeys(texts) if t and t not in cache]
-    providers = [("google", _google_batch)]  # model nhỏ opus-mt dịch quá tệ, đã tắt
+    providers = [("google", _google_batch), ("llm", _llm_translate)]
     done, used = 0, {}
+    started = time.time()
     for k in range(0, len(todo), 20):
+        if time.time() - started > 25 * 60:  # giới hạn thời gian, phần còn lại để lần sau
+            log("translate: hết giờ, dịch tiếp lần sau"); break
         b = todo[k:k + 20]
         for name, fn in list(providers):
             try:
