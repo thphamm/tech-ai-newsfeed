@@ -314,7 +314,7 @@ def translate_all(texts):
     except Exception:
         cache = {}
     todo = [t for t in dict.fromkeys(texts) if t and t not in cache]
-    providers = [("google", _google_batch), ("local", _local_model)]
+    providers = [("google", _google_batch)]  # model nhỏ opus-mt dịch quá tệ, đã tắt
     done, used = 0, {}
     for k in range(0, len(todo), 20):
         b = todo[k:k + 20]

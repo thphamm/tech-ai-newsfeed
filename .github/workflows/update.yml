@@ -34,8 +34,8 @@ jobs:
             .cache
             ~/.cache/huggingface
             ~/.cache/pip
-          key: vi-cache-${{ github.run_id }}
-          restore-keys: vi-cache-
+          key: vi2-cache-${{ github.run_id }}
+          restore-keys: vi2-cache-
       - name: Cài model dịch (chạy trên máy GitHub, miễn phí)
         run: |
           pip install --quiet torch --index-url https://download.pytorch.org/whl/cpu
