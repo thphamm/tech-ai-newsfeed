@@ -27,12 +27,19 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Lấy bản dịch đã lưu
+      - name: Lấy bản dịch và model dịch đã lưu
         uses: actions/cache@v4
         with:
-          path: .cache
+          path: |
+            .cache
+            ~/.cache/huggingface
+            ~/.cache/pip
           key: vi-cache-${{ github.run_id }}
           restore-keys: vi-cache-
+      - name: Cài model dịch (chạy trên máy GitHub, miễn phí)
+        run: |
+          pip install --quiet torch --index-url https://download.pytorch.org/whl/cpu
+          pip install --quiet transformers sentencepiece sacremoses
       - name: Gom tin 7 ngày
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

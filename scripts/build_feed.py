@@ -279,6 +279,32 @@ def fix_vi(t):
     return t
 
 
+def _google_batch(texts):
+    out = _gtx("\n".join(t.replace("\n", " ") for t in texts)).split("\n")
+    if len(out) != len(texts):
+        out = [_gtx(t) for t in texts]
+    return out
+
+
+_mt = None
+
+
+def _local_model(texts):
+    """Dịch bằng model mở chạy ngay trên máy GitHub Actions (Helsinki-NLP/opus-mt-en-vi)."""
+    global _mt
+    if _mt is None:
+        from transformers import MarianMTModel, MarianTokenizer  # cài trong workflow
+        name = "Helsinki-NLP/opus-mt-en-vi"
+        _mt = (MarianTokenizer.from_pretrained(name), MarianMTModel.from_pretrained(name))
+    tok, model = _mt
+    out = []
+    for k in range(0, len(texts), 8):
+        enc = tok(texts[k:k + 8], return_tensors="pt", padding=True, truncation=True, max_length=256)
+        gen = model.generate(**enc, max_new_tokens=256, num_beams=2)
+        out += tok.batch_decode(gen, skip_special_tokens=True)
+    return out
+
+
 def translate_all(texts):
     """Dịch danh sách câu sang tiếng Việt, có cache giữa các lần chạy. Lỗi thì giữ nguyên tiếng Anh."""
     try:
@@ -286,28 +312,23 @@ def translate_all(texts):
     except Exception:
         cache = {}
     todo = [t for t in dict.fromkeys(texts) if t and t not in cache]
-    batch, size, done = [], 0, 0
-    def flush(b):
-        nonlocal done
-        if not b:
-            return
-        joined = "\n".join(x.replace("\n", " ") for x in b)
-        try:
-            out = _gtx(joined).split("\n")
-            if len(out) != len(b):  # tách không khớp thì dịch từng câu
-                out = [_gtx(x) for x in b]
-            for src, vi in zip(b, out):
-                cache[src] = fix_vi(vi.strip())
-            done += len(b)
-        except Exception as e:
-            log("translate", type(e).__name__, e)
+    providers = [("google", _google_batch), ("local", _local_model)]
+    done, used = 0, {}
+    for k in range(0, len(todo), 20):
+        b = todo[k:k + 20]
+        for name, fn in list(providers):
+            try:
+                out = fn(b)
+                for src, vi in zip(b, out):
+                    cache[src] = fix_vi(vi.strip())
+                done += len(b)
+                used[name] = used.get(name, 0) + len(b)
+                break
+            except Exception as e:
+                log("translate", name, type(e).__name__, str(e)[:200])
+                providers.remove((name, fn))  # lỗi thì bỏ cách này cho các lô sau
         time.sleep(1)
-    for t in todo:
-        if size + len(t) > 3500:
-            flush(batch); batch, size = [], 0
-        batch.append(t); size += len(t) + 1
-    flush(batch)
-    log(f"dịch: {done} mới, {len(texts) - len(todo)} từ cache")
+    log(f"dịch: {done} mới {used}, {len(texts) - len(todo)} từ cache")
     os.makedirs(os.path.dirname(CACHE), exist_ok=True)
     keep = {t: cache[t] for t in texts if t in cache}  # chỉ giữ những câu còn dùng
     json.dump(keep, open(CACHE, "w", encoding="utf-8"), ensure_ascii=False)
