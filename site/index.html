@@ -342,7 +342,7 @@ function items(){
  if(q){const seen=new Set();it=it.filter(i=>!seen.has(i.u)&&seen.add(i.u))}
  if(sort==='new')it.sort((a,b)=>String(b.d).localeCompare(String(a.d)));
  if(srcF&&!q)it=it.filter(i=>i.src===srcF);
- if(q)it=it.filter(i=>[i.t,i.s,i.src,i.lang,i.task,...(i.tags||[])].join(' ').toLowerCase().includes(q));
+ if(q)it=it.filter(i=>[i.t,i.s,i.se,i.src,i.lang,i.task,...(i.tags||[])].join(' ').toLowerCase().includes(q));
  if(hide)it=it.filter(i=>!read.has(i.u));
  return it;
 }

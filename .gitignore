@@ -1,2 +1,3 @@
 site/feed.json
 __pycache__/
+.cache/

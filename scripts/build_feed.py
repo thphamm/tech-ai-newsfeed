@@ -252,6 +252,68 @@ def rss(name, url, tab, base):
     return out
 
 
+# ---------- Dịch tóm tắt sang tiếng Việt ----------
+CACHE = os.path.join(os.path.dirname(__file__), "..", ".cache", "vi.json")
+# Sửa vài cách dịch máy khó hiểu của thuật ngữ kỹ thuật (thứ tự quan trọng)
+FIXES = [
+    ("kỹ năng tác nhân", "agent skill"), ("tác nhân mã hóa AI", "AI coding agent"), ("tác nhân mã hóa", "coding agent"),
+    ("tác nhân lập trình", "coding agent"), ("tác nhân AI", "AI agent"), ("các tác nhân", "các agent"), ("tác nhân", "agent"),
+    ("mô hình ngôn ngữ lớn", "LLM"), ("yêu cầu kéo", "pull request"), ("kéo yêu cầu", "pull request"),
+    ("kho lưu trữ", "repo"), ("mã hóa AI", "AI coding"), ("lời nhắc", "prompt"), ("điểm chuẩn", "benchmark"),
+]
+
+
+def _gtx(text):
+    data = urllib.parse.urlencode({"q": text}).encode()
+    url = "https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=vi&dt=t"
+    req = urllib.request.Request(url, data=data, headers={"User-Agent": "Mozilla/5.0",
+                                                          "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8"})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        res = json.loads(r.read().decode("utf-8"))
+    return "".join(seg[0] for seg in res[0] if seg and seg[0])
+
+
+def fix_vi(t):
+    for a, b in FIXES:
+        t = t.replace(a, b).replace(a.capitalize(), b[0].upper() + b[1:])
+    return t
+
+
+def translate_all(texts):
+    """Dịch danh sách câu sang tiếng Việt, có cache giữa các lần chạy. Lỗi thì giữ nguyên tiếng Anh."""
+    try:
+        cache = json.load(open(CACHE, encoding="utf-8"))
+    except Exception:
+        cache = {}
+    todo = [t for t in dict.fromkeys(texts) if t and t not in cache]
+    batch, size, done = [], 0, 0
+    def flush(b):
+        nonlocal done
+        if not b:
+            return
+        joined = "\n".join(x.replace("\n", " ") for x in b)
+        try:
+            out = _gtx(joined).split("\n")
+            if len(out) != len(b):  # tách không khớp thì dịch từng câu
+                out = [_gtx(x) for x in b]
+            for src, vi in zip(b, out):
+                cache[src] = fix_vi(vi.strip())
+            done += len(b)
+        except Exception as e:
+            log("translate", type(e).__name__, e)
+        time.sleep(1)
+    for t in todo:
+        if size + len(t) > 3500:
+            flush(batch); batch, size = [], 0
+        batch.append(t); size += len(t) + 1
+    flush(batch)
+    log(f"dịch: {done} mới, {len(texts) - len(todo)} từ cache")
+    os.makedirs(os.path.dirname(CACHE), exist_ok=True)
+    keep = {t: cache[t] for t in texts if t in cache}  # chỉ giữ những câu còn dùng
+    json.dump(keep, open(CACHE, "w", encoding="utf-8"), ensure_ascii=False)
+    return cache
+
+
 def main():
     jobs = [("Hacker News", hacker_news), ("Lobsters", lobsters), ("Hugging Face", huggingface_models),
             ("GitHub", github_repos), ("DEV", devto)]
@@ -288,6 +350,13 @@ def main():
                 if g and len(mixed) < PER_TAB:
                     mixed.append(g.pop(0))
         tabs[k] = mixed
+
+    texts = [it["s"] for v in tabs.values() for it in v if it.get("s")]
+    vi = translate_all(texts)
+    for v in tabs.values():
+        for it in v:
+            if it.get("s") and vi.get(it["s"]) and vi[it["s"]] != it["s"]:
+                it["se"], it["s"] = it["s"], vi[it["s"]]
 
     if sum(len(v) for v in tabs.values()) < 10:
         log("Quá ít tin, giữ nguyên feed.json cũ")

@@ -27,6 +27,12 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Lấy bản dịch đã lưu
+        uses: actions/cache@v4
+        with:
+          path: .cache
+          key: vi-cache-${{ github.run_id }}
+          restore-keys: vi-cache-
       - name: Gom tin 7 ngày
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
