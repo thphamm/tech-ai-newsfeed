@@ -201,7 +201,8 @@ def github_repos():
                 d = parse_date(r.get("created_at"))
                 out.append(item(r["full_name"], r["html_url"], d, "GitHub", r.get("description") or "",
                                 score=r["stargazers_count"], tab=tab, kind="repo",
-                                stars=r["stargazers_count"], lang=r.get("language")))
+                                stars=r["stargazers_count"], lang=r.get("language"), forks=r.get("forks_count", 0),
+                                tags=(r.get("topics") or [])[:4]))
             time.sleep(2)
     return out
 
@@ -217,7 +218,8 @@ def devto():
             title = a.get("title", "")
             out.append(item(title, a["url"], d, "DEV", a.get("description", ""),
                             score=a.get("positive_reactions_count", 0), tab=classify(title + " " + " ".join(a.get("tag_list", [])), "tools"),
-                            likes=a.get("positive_reactions_count", 0), cmt=a.get("comments_count", 0)))
+                            likes=a.get("positive_reactions_count", 0), cmt=a.get("comments_count", 0),
+                            rt=a.get("reading_time_minutes", 0), tags=a.get("tag_list", [])[:4]))
     return out
 
 
@@ -263,7 +265,12 @@ def rss(name, url, tab, base):
         if not title or not link.startswith("http") or not d or d < SINCE or d > NOW + timedelta(days=1):
             continue
         summary = t("description", "a:summary", "a:content")
-        out.append(item(title, link, d, name, summary, score=base, tab=tab or classify(title + " " + summary[:300])))
+        full = t("{http://purl.org/rss/1.0/modules/content/}encoded", "a:content") or summary
+        words = len(clean(full, 10**7).split())
+        cats = [c.text or c.get("term") or "" for c in e.findall("category") + e.findall("a:category", NS)]
+        cats = [c.strip() for c in cats if c and c.strip() and len(c.strip()) <= 24][:4]
+        out.append(item(title, link, d, name, summary, score=base, tab=tab or classify(title + " " + summary[:300]),
+                        rt=round(words / 220) if words >= 330 else 0, tags=cats))
     return out
 
 
@@ -355,7 +362,7 @@ def good_vi(vi, src):
 
 # ---------- Lấy tóm tắt từ chính bài báo (cho tin HN/Lobsters không có mô tả) ----------
 
-DESC_CACHE = os.path.join(os.path.dirname(__file__), "..", ".cache", "desc2.json")
+DESC_CACHE = os.path.join(os.path.dirname(__file__), "..", ".cache", "desc3.json")
 _META = re.compile(r"<meta\s[^>]*>", re.I | re.S)
 _ATTR = re.compile(r'([\w:-]+)\s*=\s*("([^"]*)"|\'([^\']*)\')', re.S)
 _JUNK = re.compile(r"cookie|subscribe|sign up|sign in|log in|javascript|newsletter|all rights reserved|©|advertis|"
@@ -410,6 +417,7 @@ def article_desc(url, title=""):
     except LookupError:
         page = raw.decode("utf-8", "replace")
     meta, para = _meta_desc(page), _paragraphs(page, 1500)
+    words = len(_paragraphs(page, 10**7).split())
     # Mô tả không chung chữ nào với tiêu đề thường là mô tả chung của cả trang web
     words = lambda x: set(re.findall(r"[a-z0-9]{4,}", x.lower()))
     generic = title and not (words(title) & words(meta))
@@ -417,7 +425,7 @@ def article_desc(url, title=""):
         meta = ""
     short = meta if len(meta) >= 80 else (clean(para) if len(para) >= len(meta) else meta)
     long = clean((meta + " " + para) if meta and meta[:60] not in para else (para or meta), 1500)
-    return {"s": short, "long": long} if len(short) >= 40 else None
+    return {"s": short, "long": long, "rt": round(words / 220) if words >= 330 else 0} if len(short) >= 40 else None
 
 
 def fill_missing_summaries(items):
@@ -448,6 +456,8 @@ def fill_missing_summaries(items):
         d = cache.get(it["u"])
         if d and len(seen[d["s"]]) == 1 and d["s"].lower() != it["t"].lower():
             it["s"], it["_sum"] = d["s"], d["long"]
+            if d.get("rt"):
+                it["rt"] = d["rt"]
             got += 1
     log(f"tóm tắt từ bài gốc: {got}/{len(need)} ({len(todo)} tải mới)")
     keep = {it["u"]: cache[it["u"]] for it in need if it["u"] in cache}
