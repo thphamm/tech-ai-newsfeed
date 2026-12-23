@@ -417,7 +417,7 @@ def article_desc(url, title=""):
     except LookupError:
         page = raw.decode("utf-8", "replace")
     meta, para = _meta_desc(page), _paragraphs(page, 1500)
-    words = len(_paragraphs(page, 10**7).split())
+    nwords = len(_paragraphs(page, 10**7).split())
     # Mô tả không chung chữ nào với tiêu đề thường là mô tả chung của cả trang web
     words = lambda x: set(re.findall(r"[a-z0-9]{4,}", x.lower()))
     generic = title and not (words(title) & words(meta))
@@ -425,7 +425,7 @@ def article_desc(url, title=""):
         meta = ""
     short = meta if len(meta) >= 80 else (clean(para) if len(para) >= len(meta) else meta)
     long = clean((meta + " " + para) if meta and meta[:60] not in para else (para or meta), 1500)
-    return {"s": short, "long": long, "rt": round(words / 220) if words >= 330 else 0} if len(short) >= 40 else None
+    return {"s": short, "long": long, "rt": round(nwords / 220) if nwords >= 330 else 0} if len(short) >= 40 else None
 
 
 def fill_missing_summaries(items):
