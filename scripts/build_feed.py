@@ -355,10 +355,11 @@ def good_vi(vi, src):
 
 # ---------- Lấy tóm tắt từ chính bài báo (cho tin HN/Lobsters không có mô tả) ----------
 
-DESC_CACHE = os.path.join(os.path.dirname(__file__), "..", ".cache", "desc.json")
+DESC_CACHE = os.path.join(os.path.dirname(__file__), "..", ".cache", "desc2.json")
 _META = re.compile(r"<meta\s[^>]*>", re.I | re.S)
 _ATTR = re.compile(r'([\w:-]+)\s*=\s*("([^"]*)"|\'([^\']*)\')', re.S)
-_JUNK = re.compile(r"cookie|subscribe|sign up|sign in|log in|javascript|newsletter|all rights reserved|©|advertis", re.I)
+_JUNK = re.compile(r"cookie|subscribe|sign up|sign in|log in|javascript|newsletter|all rights reserved|©|advertis|"
+                   r"creative commons|licensed under|shared via|permalink|enable js|your browser", re.I)
 
 
 def _meta_desc(page):
@@ -412,11 +413,11 @@ def article_desc(url, title=""):
     # Mô tả không chung chữ nào với tiêu đề thường là mô tả chung của cả trang web
     words = lambda x: set(re.findall(r"[a-z0-9]{4,}", x.lower()))
     generic = title and not (words(title) & words(meta))
-    if generic and len(para) >= 120:
+    if generic or _JUNK.search(meta):  # mô tả chung của trang web / chú thích bản quyền: bỏ, thà không có còn hơn sai
         meta = ""
     short = meta if len(meta) >= 80 else (clean(para) if len(para) >= len(meta) else meta)
     long = clean((meta + " " + para) if meta and meta[:60] not in para else (para or meta), 1500)
-    return {"s": short, "long": long} if short else None
+    return {"s": short, "long": long} if len(short) >= 40 else None
 
 
 def fill_missing_summaries(items):
