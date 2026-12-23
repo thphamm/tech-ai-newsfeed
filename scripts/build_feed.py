@@ -108,6 +108,17 @@ def item(title, url, date, source, summary="", score=0, tab=None, kind="news", *
 
 # ---------- Nguồn ----------
 
+def hn_text(h):
+    """Chữ người đăng viết trên HN. Bài có link thì chỉ dùng cho Show HN; câu kiểu "Related: <link>" thì bỏ."""
+    t = clean(h.get("story_text") or "")
+    if h.get("url") and not (h.get("title") or "").startswith("Show HN"):
+        return ""
+    rest = re.sub(r"https?://\S+", "", t).strip()
+    if len(rest) < 60 or re.match(r"(?i)(related|see also|previously|via|discussion)\b", rest):
+        return ""
+    return t
+
+
 def hacker_news():
     out = []
     since = int(SINCE.timestamp())
@@ -120,7 +131,7 @@ def hacker_news():
             url = h.get("url") or f"https://news.ycombinator.com/item?id={h['objectID']}"
             d = datetime.fromtimestamp(h["created_at_i"], timezone.utc)
             pts, com = h.get("points", 0), h.get("num_comments", 0)
-            out.append(item(title, url, d, "Hacker News", h.get("story_text") or "", score=pts, tab=classify(title, url=url),
+            out.append(item(title, url, d, "Hacker News", hn_text(h), score=pts, tab=classify(title, url=url),
                             pts=pts, cmt=com, hn=f"https://news.ycombinator.com/item?id={h['objectID']}"))
         if page + 1 >= data.get("nbPages", 0):
             break
