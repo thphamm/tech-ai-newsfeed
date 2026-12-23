@@ -108,9 +108,9 @@ def item(title, url, date, source, summary="", score=0, tab=None, kind="news", *
 
 # ---------- Nguồn ----------
 
-def hn_text(h):
+def hn_text(h, n=600):
     """Chữ người đăng viết trên HN. Bài có link thì chỉ dùng cho Show HN; câu kiểu "Related: <link>" thì bỏ."""
-    t = clean(h.get("story_text") or "")
+    t = clean(h.get("story_text") or "", n)
     if h.get("url") and not (h.get("title") or "").startswith("Show HN"):
         return ""
     rest = re.sub(r"https?://\S+", "", t).strip()
@@ -131,7 +131,7 @@ def hacker_news():
             url = h.get("url") or f"https://news.ycombinator.com/item?id={h['objectID']}"
             d = datetime.fromtimestamp(h["created_at_i"], timezone.utc)
             pts, com = h.get("points", 0), h.get("num_comments", 0)
-            out.append(item(title, url, d, "Hacker News", hn_text(h), score=pts, tab=classify(title, url=url),
+            out.append(item(title, url, d, "Hacker News", hn_text(h), _raw=hn_text(h, 1500), score=pts, tab=classify(title, url=url),
                             pts=pts, cmt=com, hn=f"https://news.ycombinator.com/item?id={h['objectID']}"))
         if page + 1 >= data.get("nbPages", 0):
             break
@@ -148,6 +148,7 @@ def lobsters():
             title, tags = s.get("title", ""), " ".join(s.get("tags", []))
             out.append(item(title, s.get("url") or s.get("short_id_url"), d, "Lobsters",
                             s.get("description_plain") or s.get("description") or "",
+                            _raw=clean(s.get("description_plain") or s.get("description") or "", 1500),
                             score=s.get("score", 0) * 3, tab=classify(title + " " + tags, url=s.get("url") or ""),
                             pts=s.get("score", 0), cmt=s.get("comment_count", 0), hn=s.get("short_id_url"),
                             tags=s.get("tags", [])[:4]))
@@ -310,13 +311,19 @@ EX_EN = "Five GitHub employees share how they work, what they automate, and how 
 EX_VI = "Năm nhân viên GitHub chia sẻ cách họ làm việc, những gì họ tự động hóa và cách bạn tự xây dựng một skill cho riêng mình."
 
 
-def _llm_translate(texts):
-    """Dịch bằng model AI mở (Qwen2.5 7B) chạy ngay trên máy GitHub Actions bằng llama.cpp."""
+def get_llm():
+    """Model AI mở (Qwen2.5 7B) chạy ngay trên máy GitHub Actions bằng llama.cpp."""
     global _llm
     if _llm is None:
         from llama_cpp import Llama  # cài trong workflow
         _llm = Llama.from_pretrained(repo_id="bartowski/Qwen2.5-7B-Instruct-GGUF", filename="Qwen2.5-7B-Instruct-Q4_K_M.gguf",
-                                     n_ctx=2048, n_threads=os.cpu_count() or 4, verbose=False)
+                                     n_ctx=3072, n_threads=os.cpu_count() or 4, verbose=False)
+    return _llm
+
+
+def _llm_translate(texts):
+    """Dịch bằng model AI mở chạy trên máy GitHub Actions."""
+    get_llm()
     out = []
     for t in texts:
         vi = ""
@@ -367,7 +374,7 @@ def _meta_desc(page):
     return ""
 
 
-def _paragraphs(page):
+def _paragraphs(page, n=600):
     body = re.sub(r"(?is)<(script|style|noscript|nav|header|footer|aside|form|figure|svg)\b.*?</\1>", " ", page)
     m = re.search(r"(?is)<(article|main)\b.*?</\1>", body)
     body = m.group(0) if m else body
@@ -377,23 +384,23 @@ def _paragraphs(page):
         if len(t) < 80 or _JUNK.search(t):
             continue
         out = (out + " " + t).strip()
-        if len(out) >= 350:
+        if len(out) >= max(350, n - 200):
             break
-    return clean(out)
+    return clean(out, n)
 
 
 def article_desc(url, title=""):
-    """Mô tả của bài: thẻ og:description/description, không có thì vài đoạn văn đầu."""
+    """Mô tả của bài (thẻ og:description/description, không có thì vài đoạn văn đầu) và một đoạn dài hơn để tóm tắt."""
     try:
         req = urllib.request.Request(url, headers={"User-Agent": BROWSER_UA, "Accept": "text/html,*/*;q=0.5",
                                                    "Accept-Language": "en"})
         with urllib.request.urlopen(req, timeout=12) as r:
             if "html" not in (r.headers.get("Content-Type") or "html"):
-                return ""
+                return None
             raw = r.read(1_500_000)
             cs = r.headers.get_content_charset()
     except Exception:
-        return ""
+        return None
     if not cs:
         m = re.search(rb'charset=["\']?([\w-]+)', raw[:4000])
         cs = m.group(1).decode() if m else "utf-8"
@@ -401,13 +408,15 @@ def article_desc(url, title=""):
         page = raw.decode(cs, "replace")
     except LookupError:
         page = raw.decode("utf-8", "replace")
-    meta, para = _meta_desc(page), _paragraphs(page)
+    meta, para = _meta_desc(page), _paragraphs(page, 1500)
     # Mô tả không chung chữ nào với tiêu đề thường là mô tả chung của cả trang web
     words = lambda x: set(re.findall(r"[a-z0-9]{4,}", x.lower()))
     generic = title and not (words(title) & words(meta))
-    if len(meta) >= 80 and not (generic and len(para) >= 120):
-        return meta
-    return para if len(para) >= len(meta) else meta
+    if generic and len(para) >= 120:
+        meta = ""
+    short = meta if len(meta) >= 80 else (clean(para) if len(para) >= len(meta) else meta)
+    long = clean((meta + " " + para) if meta and meta[:60] not in para else (para or meta), 1500)
+    return {"s": short, "long": long} if short else None
 
 
 def fill_missing_summaries(items):
@@ -415,6 +424,10 @@ def fill_missing_summaries(items):
         cache = json.load(open(DESC_CACHE, encoding="utf-8"))
     except Exception:
         cache = {}
+    for it in items:  # bài tự đăng trên HN/Lobsters: tóm tắt từ chính nội dung người đăng
+        raw = it.pop("_raw", "")
+        if raw and it.get("s"):
+            it["_sum"] = raw
     need = [it for it in items if not it.get("s") and it["kind"] == "news" and it["u"].startswith("http")]
     todo = list({it["u"]: it["t"] for it in need if it["u"] not in cache}.items())
     with ThreadPoolExecutor(12) as ex:
@@ -422,20 +435,86 @@ def fill_missing_summaries(items):
             if d:
                 cache[u] = d
     # Câu giống hệt nhau ở nhiều bài thường là mô tả chung của cả trang web, không phải của bài
+    for u, d in list(cache.items()):  # bản cache cũ chỉ lưu một chuỗi
+        if isinstance(d, str):
+            cache[u] = {"s": d, "long": d}
     seen = {}
     for it in need:
         if cache.get(it["u"]):
-            seen.setdefault(cache[it["u"]], set()).add(it["u"])
+            seen.setdefault(cache[it["u"]]["s"], set()).add(it["u"])
     got = 0
     for it in need:
-        d = cache.get(it["u"], "")
-        if d and len(seen[d]) == 1 and d.lower() != it["t"].lower():
-            it["s"] = d
+        d = cache.get(it["u"])
+        if d and len(seen[d["s"]]) == 1 and d["s"].lower() != it["t"].lower():
+            it["s"], it["_sum"] = d["s"], d["long"]
             got += 1
     log(f"tóm tắt từ bài gốc: {got}/{len(need)} ({len(todo)} tải mới)")
     keep = {it["u"]: cache[it["u"]] for it in need if it["u"] in cache}
     os.makedirs(os.path.dirname(DESC_CACHE), exist_ok=True)
     json.dump(keep, open(DESC_CACHE, "w", encoding="utf-8"), ensure_ascii=False)
+
+
+# ---------- Viết tóm tắt tiếng Việt (giọng người đưa tin) cho bài lấy từ trang gốc ----------
+
+SUM_CACHE = os.path.join(os.path.dirname(__file__), "..", ".cache", "sum.json")
+SUM_SYSTEM = ("Bạn là biên tập viên của một bản tin công nghệ tiếng Việt. Người dùng gửi tiêu đề, trang nguồn và đoạn trích "
+              "đầu của một bài viết (có thể là bài blog, thông báo của một nhóm hoặc câu hỏi trên diễn đàn). Viết 1 đến 3 câu "
+              "tiếng Việt cho biết bài nói về điều gì, theo giọng người đưa tin, ngôi thứ ba: ví dụ \"Tác giả...\", "
+              "\"Nhóm X thông báo...\", \"Một lập trình viên hỏi...\". Không dùng các từ tôi, chúng tôi, chúng ta, bạn. "
+              "Chỉ dựa vào đoạn trích, không bịa thêm. Giữ nguyên tên riêng, tên sản phẩm, thuật ngữ lập trình tiếng Anh "
+              "và số liệu. Viết tiếng Việt có dấu, không dùng chữ Trung Quốc. Tối đa 70 từ. Chỉ trả về đoạn tóm tắt.")
+SUM_EX_IN = ("Tiêu đề: We moved our CI from Jenkins to GitHub Actions\nNguồn: example.dev\nĐoạn trích: Last year our team "
+             "spent more time fixing Jenkins than shipping. In this post I'll walk through how we migrated 40 pipelines to "
+             "GitHub Actions in six weeks, what broke along the way, and what we'd do differently next time.")
+SUM_EX_OUT = ("Tác giả kể lại việc nhóm chuyển 40 pipeline CI từ Jenkins sang GitHub Actions trong sáu tuần, "
+              "những chỗ bị hỏng trong quá trình chuyển và các bài học rút ra.")
+FIRST_PERSON = re.compile(r"(?i)(^|[^\wÀ-ỹ])(tôi|chúng tôi|chúng ta)([^\wÀ-ỹ]|$)")
+
+
+def good_sum(vi):
+    if not vi or len(vi) < 40 or len(vi) > 700 or CJK.search(vi) or FIRST_PERSON.search(vi):
+        return False
+    return len(VI_CHARS.findall(vi)) >= max(3, len(vi) // 40)
+
+
+def summarize_all(items, limit_s=25 * 60):
+    """Tóm tắt bằng model AI mở. Không đạt thì để bước dịch bình thường lo."""
+    try:
+        cache = json.load(open(SUM_CACHE, encoding="utf-8"))
+    except Exception:
+        cache = {}
+    key = lambda it: it["t"] + "\n" + it["_sum"]
+    todo = [it for it in items if key(it) not in cache]
+    started, done = time.time(), 0
+    for it in todo:
+        if time.time() - started > limit_s:
+            log("tóm tắt: hết giờ, làm tiếp lần sau"); break
+        try:
+            llm = get_llm()
+        except Exception as e:
+            log("tóm tắt: không tải được model", type(e).__name__, str(e)[:200]); break
+        prompt = f"Tiêu đề: {it['t']}\nNguồn: {urllib.parse.urlparse(it['u']).netloc}\nĐoạn trích: {it['_sum']}"
+        for temp in (0.2, 0.6):
+            r = llm.create_chat_completion(messages=[{"role": "system", "content": SUM_SYSTEM},
+                                                     {"role": "user", "content": SUM_EX_IN},
+                                                     {"role": "assistant", "content": SUM_EX_OUT},
+                                                     {"role": "user", "content": prompt}],
+                                           temperature=temp, max_tokens=260)
+            vi = fix_vi(r["choices"][0]["message"]["content"].strip().strip('"').strip())
+            if good_sum(vi):
+                cache[key(it)] = vi
+                done += 1
+                break
+    ok = 0
+    for it in items:
+        vi = cache.get(key(it))
+        if vi:
+            it["se"], it["s"] = it["s"], vi
+            ok += 1
+    log(f"tóm tắt tiếng Việt: {ok}/{len(items)} ({done} mới)")
+    keep = {key(it): cache[key(it)] for it in items if key(it) in cache}
+    os.makedirs(os.path.dirname(SUM_CACHE), exist_ok=True)
+    json.dump(keep, open(SUM_CACHE, "w", encoding="utf-8"), ensure_ascii=False)
 
 
 def translate_all(texts):
@@ -509,12 +588,17 @@ def main():
                     mixed.append(g.pop(0))
         tabs[k] = mixed
 
-    fill_missing_summaries([it for v in tabs.values() for it in v])
-    texts = [it["s"] for v in tabs.values() for it in v if it.get("s")]
+    all_items = [it for v in tabs.values() for it in v]
+    fill_missing_summaries(all_items)
+    summarize_all([it for it in all_items if it.get("_sum")])
+    for it in all_items:
+        it.pop("_sum", None)
+        it.pop("_raw", None)
+    texts = [it["s"] for it in all_items if it.get("s") and not it.get("se")]
     vi = translate_all(texts)
     for v in tabs.values():
         for it in v:
-            if it.get("s") and vi.get(it["s"]) and vi[it["s"]] != it["s"]:
+            if it.get("s") and not it.get("se") and vi.get(it["s"]) and vi[it["s"]] != it["s"]:
                 it["se"], it["s"] = it["s"], vi[it["s"]]
 
     if sum(len(v) for v in tabs.values()) < 10:
