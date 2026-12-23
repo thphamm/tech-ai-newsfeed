@@ -12,6 +12,7 @@ import time
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 
 DAYS = 7
@@ -19,6 +20,7 @@ NOW = datetime.now(timezone.utc)
 SINCE = NOW - timedelta(days=DAYS)
 OUT = os.path.join(os.path.dirname(__file__), "..", "site", "feed.json")
 UA = "newsfeed-pages/1.0 (+https://github.com)"
+BROWSER_UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36"
 GH_TOKEN = os.environ.get("GITHUB_TOKEN", "")
 PER_TAB = 30
 
@@ -118,7 +120,7 @@ def hacker_news():
             url = h.get("url") or f"https://news.ycombinator.com/item?id={h['objectID']}"
             d = datetime.fromtimestamp(h["created_at_i"], timezone.utc)
             pts, com = h.get("points", 0), h.get("num_comments", 0)
-            out.append(item(title, url, d, "Hacker News", "", score=pts, tab=classify(title, url=url),
+            out.append(item(title, url, d, "Hacker News", h.get("story_text") or "", score=pts, tab=classify(title, url=url),
                             pts=pts, cmt=com, hn=f"https://news.ycombinator.com/item?id={h['objectID']}"))
         if page + 1 >= data.get("nbPages", 0):
             break
@@ -133,7 +135,8 @@ def lobsters():
             if not d or d < SINCE:
                 continue
             title, tags = s.get("title", ""), " ".join(s.get("tags", []))
-            out.append(item(title, s.get("url") or s.get("short_id_url"), d, "Lobsters", "",
+            out.append(item(title, s.get("url") or s.get("short_id_url"), d, "Lobsters",
+                            s.get("description_plain") or s.get("description") or "",
                             score=s.get("score", 0) * 3, tab=classify(title + " " + tags, url=s.get("url") or ""),
                             pts=s.get("score", 0), cmt=s.get("comment_count", 0), hn=s.get("short_id_url"),
                             tags=s.get("tags", [])[:4]))
@@ -332,6 +335,98 @@ def good_vi(vi, src):
     return all(n in vi for n in nums)
 
 
+# ---------- Lấy tóm tắt từ chính bài báo (cho tin HN/Lobsters không có mô tả) ----------
+
+DESC_CACHE = os.path.join(os.path.dirname(__file__), "..", ".cache", "desc.json")
+_META = re.compile(r"<meta\s[^>]*>", re.I | re.S)
+_ATTR = re.compile(r'([\w:-]+)\s*=\s*("([^"]*)"|\'([^\']*)\')', re.S)
+_JUNK = re.compile(r"cookie|subscribe|sign up|sign in|log in|javascript|newsletter|all rights reserved|©|advertis", re.I)
+
+
+def _meta_desc(page):
+    found = {}
+    for tag in _META.findall(page):
+        a = {m.group(1).lower(): (m.group(3) if m.group(3) is not None else m.group(4)) for m in _ATTR.finditer(tag)}
+        key = (a.get("property") or a.get("name") or "").lower()
+        if key in ("og:description", "twitter:description", "description") and a.get("content"):
+            found.setdefault(key, clean(a["content"]))
+    for k in ("og:description", "description", "twitter:description"):
+        if found.get(k):
+            return found[k]
+    return ""
+
+
+def _paragraphs(page):
+    body = re.sub(r"(?is)<(script|style|noscript|nav|header|footer|aside|form|figure|svg)\b.*?</\1>", " ", page)
+    m = re.search(r"(?is)<(article|main)\b.*?</\1>", body)
+    body = m.group(0) if m else body
+    out = ""
+    for p in re.findall(r"(?is)<p\b[^>]*>(.*?)</p>", body):
+        t = clean(p, 2000)
+        if len(t) < 80 or _JUNK.search(t):
+            continue
+        out = (out + " " + t).strip()
+        if len(out) >= 350:
+            break
+    return clean(out)
+
+
+def article_desc(url, title=""):
+    """Mô tả của bài: thẻ og:description/description, không có thì vài đoạn văn đầu."""
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": BROWSER_UA, "Accept": "text/html,*/*;q=0.5",
+                                                   "Accept-Language": "en"})
+        with urllib.request.urlopen(req, timeout=12) as r:
+            if "html" not in (r.headers.get("Content-Type") or "html"):
+                return ""
+            raw = r.read(1_500_000)
+            cs = r.headers.get_content_charset()
+    except Exception:
+        return ""
+    if not cs:
+        m = re.search(rb'charset=["\']?([\w-]+)', raw[:4000])
+        cs = m.group(1).decode() if m else "utf-8"
+    try:
+        page = raw.decode(cs, "replace")
+    except LookupError:
+        page = raw.decode("utf-8", "replace")
+    meta, para = _meta_desc(page), _paragraphs(page)
+    # Mô tả không chung chữ nào với tiêu đề thường là mô tả chung của cả trang web
+    words = lambda x: set(re.findall(r"[a-z0-9]{4,}", x.lower()))
+    generic = title and not (words(title) & words(meta))
+    if len(meta) >= 80 and not (generic and len(para) >= 120):
+        return meta
+    return para if len(para) >= len(meta) else meta
+
+
+def fill_missing_summaries(items):
+    try:
+        cache = json.load(open(DESC_CACHE, encoding="utf-8"))
+    except Exception:
+        cache = {}
+    need = [it for it in items if not it.get("s") and it["kind"] == "news" and it["u"].startswith("http")]
+    todo = list({it["u"]: it["t"] for it in need if it["u"] not in cache}.items())
+    with ThreadPoolExecutor(12) as ex:
+        for (u, _), d in zip(todo, ex.map(lambda x: article_desc(*x), todo)):
+            if d:
+                cache[u] = d
+    # Câu giống hệt nhau ở nhiều bài thường là mô tả chung của cả trang web, không phải của bài
+    seen = {}
+    for it in need:
+        if cache.get(it["u"]):
+            seen.setdefault(cache[it["u"]], set()).add(it["u"])
+    got = 0
+    for it in need:
+        d = cache.get(it["u"], "")
+        if d and len(seen[d]) == 1 and d.lower() != it["t"].lower():
+            it["s"] = d
+            got += 1
+    log(f"tóm tắt từ bài gốc: {got}/{len(need)} ({len(todo)} tải mới)")
+    keep = {it["u"]: cache[it["u"]] for it in need if it["u"] in cache}
+    os.makedirs(os.path.dirname(DESC_CACHE), exist_ok=True)
+    json.dump(keep, open(DESC_CACHE, "w", encoding="utf-8"), ensure_ascii=False)
+
+
 def translate_all(texts):
     """Dịch danh sách câu sang tiếng Việt, có cache giữa các lần chạy. Lỗi thì giữ nguyên tiếng Anh."""
     try:
@@ -403,6 +498,7 @@ def main():
                     mixed.append(g.pop(0))
         tabs[k] = mixed
 
+    fill_missing_summaries([it for v in tabs.values() for it in v])
     texts = [it["s"] for v in tabs.values() for it in v if it.get("s")]
     vi = translate_all(texts)
     for v in tabs.values():
