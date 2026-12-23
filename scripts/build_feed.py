@@ -362,11 +362,12 @@ def good_vi(vi, src):
 
 # ---------- Lấy tóm tắt từ chính bài báo (cho tin HN/Lobsters không có mô tả) ----------
 
-DESC_CACHE = os.path.join(os.path.dirname(__file__), "..", ".cache", "desc3.json")
+DESC_CACHE = os.path.join(os.path.dirname(__file__), "..", ".cache", "desc4.json")
 _META = re.compile(r"<meta\s[^>]*>", re.I | re.S)
 _ATTR = re.compile(r'([\w:-]+)\s*=\s*("([^"]*)"|\'([^\']*)\')', re.S)
 _JUNK = re.compile(r"cookie|subscribe|sign up|sign in|log in|javascript|newsletter|all rights reserved|©|advertis|"
-                   r"creative commons|licensed under|shared via|permalink|enable js|your browser", re.I)
+                   r"creative commons|licensed under|shared via|permalink|enable js|your browser|free to copy|copy and share|"
+                   r"more details\.?$|terms of (use|service)|privacy policy", re.I)
 
 
 def _meta_desc(page):
@@ -416,6 +417,11 @@ def article_desc(url, title=""):
         page = raw.decode(cs, "replace")
     except LookupError:
         page = raw.decode("utf-8", "replace")
+    if "xkcd.com" in url:  # truyện tranh xkcd: dùng dòng chú thích ẩn của tranh
+        m = re.search(r'(?is)<div id="comic">.*?<img[^>]*title="([^"]+)"', page)
+        if m:
+            t = clean(m.group(1))
+            return {"s": t, "long": t, "rt": 0} if len(t) >= 40 else None
     meta, para = _meta_desc(page), _paragraphs(page, 1500)
     nwords = len(_paragraphs(page, 10**7).split())
     # Mô tả không chung chữ nào với tiêu đề thường là mô tả chung của cả trang web
@@ -425,7 +431,7 @@ def article_desc(url, title=""):
         meta = ""
     short = meta if len(meta) >= 80 else (clean(para) if len(para) >= len(meta) else meta)
     long = clean((meta + " " + para) if meta and meta[:60] not in para else (para or meta), 1500)
-    return {"s": short, "long": long, "rt": round(nwords / 220) if nwords >= 330 else 0} if len(short) >= 40 else None
+    return {"s": short, "long": long, "rt": round(nwords / 220) if 330 <= nwords <= 220 * 60 else 0} if len(short) >= 40 else None
 
 
 def fill_missing_summaries(items):
