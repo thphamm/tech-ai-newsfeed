@@ -166,8 +166,9 @@ def huggingface_models():
         if re.search(r"gguf|awq|gptq|mlx|exl2|bnb|\b\d-?bit|uncensored|abliterated|quant|fp8|nvfp4", mid, re.I):
             continue  # bỏ bản lượng tử hoá / bản sao, giữ model gốc
         task = m.get("pipeline_tag") or "model"
+        lora = re.search(r"lora|adapter", mid, re.I) or any("lora" in str(t).lower() for t in m.get("tags", []))
         out.append(item(f"{mid}", f"https://huggingface.co/{mid}", d, "Hugging Face", "",
-                        score=m.get("likes", 0), tab="models", kind="model",
+                        score=m.get("likes", 0), tab="eco" if lora else "models", kind="model",
                         likes=m.get("likes", 0), dl=m.get("downloads", 0), task=task))
     return out
 
@@ -180,7 +181,8 @@ def github_repos():
         headers["Authorization"] = f"Bearer {GH_TOKEN}"
     queries = {
         "eco": ["topic:mcp", "topic:mcp-server", "topic:claude-code", "topic:agent-skills", "topic:claude-skills",
-                "mcp server in:name,description"],
+                "mcp server in:name,description", "topic:prompts", "topic:system-prompts", "topic:prompt-engineering",
+                "topic:lora"],
         "tools": ["topic:ai-coding", "topic:coding-agent", "topic:llm-tools"],
         "models": ["topic:llm topic:inference"],
     }
@@ -478,6 +480,7 @@ SUM_SYSTEM = ("Bạn là biên tập viên của một bản tin công nghệ ti
               "đầu của một bài viết (có thể là bài blog, thông báo của một nhóm hoặc câu hỏi trên diễn đàn). Viết 1 đến 3 câu "
               "tiếng Việt cho biết bài nói về điều gì, theo giọng người đưa tin, ngôi thứ ba: ví dụ \"Tác giả...\", "
               "\"Nhóm X thông báo...\", \"Một lập trình viên hỏi...\". Không dùng các từ tôi, chúng tôi, chúng ta, bạn. "
+              "Nếu bài nói về model AI mới, nêu năng lực hoặc số liệu benchmark nổi bật có trong đoạn trích. "
               "Chỉ dựa vào đoạn trích, không bịa thêm. Giữ nguyên tên riêng, tên sản phẩm, thuật ngữ lập trình tiếng Anh "
               "và số liệu. Viết tiếng Việt có dấu, không dùng chữ Trung Quốc. Tối đa 70 từ. Chỉ trả về đoạn tóm tắt.")
 SUM_EX_IN = ("Tiêu đề: We moved our CI from Jenkins to GitHub Actions\nNguồn: example.dev\nĐoạn trích: Last year our team "
@@ -532,6 +535,75 @@ def summarize_all(items, limit_s=25 * 60):
     keep = {key(it): cache[key(it)] for it in items if key(it) in cache}
     os.makedirs(os.path.dirname(SUM_CACHE), exist_ok=True)
     json.dump(keep, open(SUM_CACHE, "w", encoding="utf-8"), ensure_ascii=False)
+
+
+# ---------- Lọc tin theo mức liên quan tới công việc (model AI mở chấm từng tin) ----------
+
+REL_CACHE = os.path.join(os.path.dirname(__file__), "..", ".cache", "rel.json")
+REL_SYSTEM = (
+    "Bạn lọc tin cho một lập trình viên. Họ chỉ muốn tin ảnh hưởng tới ngành phần mềm/AI hoặc công việc của họ. "
+    "Đọc tiêu đề (và mô tả nếu có) rồi trả lời đúng MỘT từ:\n"
+    "MODEL: model AI mới hoặc bản cập nhật model, năng lực, benchmark, giá, giới hạn, chính sách sử dụng model của các hãng AI.\n"
+    "TOOL: công cụ AI cho lập trình viên: coding agent, IDE, CLI, SDK, tính năng AI mới trong công cụ dev.\n"
+    "ECO: plugin, extension, MCP server, agent skills, adapter (LoRA), prompt hoặc bộ prompt nổi bật, và bảo mật của chúng.\n"
+    "TECH: công nghệ phần mềm hoặc phần cứng mới cho kỹ sư: ngôn ngữ, framework, thư viện, database, hệ điều hành, "
+    "cloud, chip, GPU, hiệu năng, kiến trúc hệ thống, lỗ hổng hay sự cố lớn ảnh hưởng tới dev, bài kỹ thuật chuyên sâu.\n"
+    "SKIP: mọi thứ khác: chính trị, luật, quyền riêng tư nói chung, kinh doanh, gọi vốn, drama công ty, chia tay một dịch vụ, "
+    "câu chuyện cá nhân, ý kiến chung chung về AI, khoa học hoặc vũ trụ không liên quan phần mềm, truyện tranh, game, "
+    "văn hoá, lịch sử, tuyển dụng, sự kiện, khuyến mãi.\n"
+    "Ví dụ: 'Mistral 5 Nano and Flash' -> MODEL. 'Claude Code now supports voice conversations' -> TOOL. "
+    "'4k malicious agent skills on skills.sh deliver a Windows infostealer' -> ECO. 'Postgres 19 Beta 1 released' -> TECH. "
+    "'Nvidia unveils Rubin GPU architecture' -> TECH. 'The end of Anna's Archive' -> SKIP. "
+    "'Canada just passed privacy-destroying Bill C-22' -> SKIP. 'Starship Caught' -> SKIP. 'Internet Friends' (xkcd) -> SKIP. "
+    "'Goodbye, Anthropic' -> SKIP.")
+REL_TAB = {"MODEL": "models", "TOOL": "tools", "ECO": "eco", "TECH": "tech", "SKIP": None}
+
+
+def relevance_filter(items, limit_s=20 * 60):
+    """Tin dạng bài viết: model AI chấm MODEL/TOOL/ECO/TECH/SKIP. Repo và model trên Hugging Face giữ nguyên.
+    Không chạy được model thì giữ cách phân loại bằng từ khoá như cũ."""
+    try:
+        cache = json.load(open(REL_CACHE, encoding="utf-8"))
+    except Exception:
+        cache = {}
+    news = [it for it in items if it["kind"] == "news"]
+    # Hacker News có rất nhiều tin: chỉ xét 150 tin điểm cao nhất
+    hn = sorted([it for it in news if it["src"] == "Hacker News"], key=lambda x: -x["score"])
+    drop = {id(it) for it in hn[150:]}
+    news = [it for it in news if id(it) not in drop]
+    todo = [it for it in news if it["u"] not in cache]
+    started, done, llm = time.time(), 0, None
+    for it in todo:
+        if time.time() - started > limit_s:
+            log("lọc tin: hết giờ, phần còn lại dùng từ khoá"); break
+        try:
+            llm = llm or get_llm()
+        except Exception as e:
+            log("lọc tin: không tải được model", type(e).__name__, str(e)[:200]); break
+        desc = it.get("s", "")[:240]
+        q = f"Tiêu đề: {it['t']}\nNguồn: {it['src']} ({urllib.parse.urlparse(it['u']).netloc})" + (f"\nMô tả: {desc}" if desc else "")
+        r = llm.create_chat_completion(messages=[{"role": "system", "content": REL_SYSTEM}, {"role": "user", "content": q}],
+                                       temperature=0, max_tokens=4)
+        word = re.sub(r"[^A-Z]", "", r["choices"][0]["message"]["content"].upper())[:5]
+        if word in REL_TAB:
+            cache[it["u"]] = word
+            done += 1
+    kept, skipped = [], 0
+    for it in items:
+        if id(it) in drop:
+            continue
+        v = cache.get(it["u"]) if it["kind"] == "news" else None
+        if v == "SKIP":
+            skipped += 1
+            continue
+        if v:
+            it["tab"] = REL_TAB[v]
+        kept.append(it)
+    log(f"lọc tin: bỏ {skipped}, giữ {len(kept)} ({done} chấm mới, {len(news) - len(todo)} từ cache)")
+    keep = {it["u"]: cache[it["u"]] for it in news if it["u"] in cache}
+    os.makedirs(os.path.dirname(REL_CACHE), exist_ok=True)
+    json.dump(keep, open(REL_CACHE, "w", encoding="utf-8"), ensure_ascii=False)
+    return kept
 
 
 def translate_all(texts):
@@ -590,7 +662,7 @@ def main():
         if key not in by_url or it["score"] > by_url[key]["score"]:
             by_url[key] = it
     tabs = {"tech": [], "models": [], "tools": [], "eco": []}
-    for it in by_url.values():
+    for it in relevance_filter(list(by_url.values())):
         tabs.setdefault(it.pop("tab") or "tech", []).append(it)
     for k in tabs:
         # Xen kẽ các nguồn để một nguồn (vd. GitHub stars) không lấn át cả tab
