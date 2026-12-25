@@ -539,27 +539,31 @@ def summarize_all(items, limit_s=25 * 60):
 
 # ---------- Lọc tin theo mức liên quan tới công việc (model AI mở chấm từng tin) ----------
 
-REL_CACHE = os.path.join(os.path.dirname(__file__), "..", ".cache", "rel.json")
+REL_CACHE = os.path.join(os.path.dirname(__file__), "..", ".cache", "rel2.json")
 REL_SYSTEM = (
     "Bạn lọc tin cho một lập trình viên. Họ chỉ muốn tin ảnh hưởng tới ngành phần mềm/AI hoặc công việc của họ. "
     "Đọc tiêu đề (và mô tả nếu có) rồi trả lời đúng MỘT từ:\n"
-    "MODEL: model AI mới hoặc bản cập nhật model, năng lực, benchmark, giá, giới hạn, chính sách sử dụng model của các hãng AI.\n"
+    "MODEL: model AI mới hoặc bản cập nhật model (kể cả khi model đó dùng để code), năng lực, benchmark, giá, giới hạn, "
+    "cách model hành xử hoặc từ chối, chính sách và an toàn của các hãng AI.\n"
     "TOOL: công cụ AI cho lập trình viên: coding agent, IDE, CLI, SDK, tính năng AI mới trong công cụ dev.\n"
-    "ECO: plugin, extension, MCP server, agent skills, adapter (LoRA), prompt hoặc bộ prompt nổi bật, và bảo mật của chúng.\n"
+    "ECO: chỉ dành cho plugin, extension, MCP server, agent skills, adapter (LoRA), prompt hoặc bộ prompt nổi bật, "
+    "và bảo mật của chính những thứ đó.\n"
     "TECH: công nghệ phần mềm hoặc phần cứng mới cho kỹ sư: ngôn ngữ, framework, thư viện, database, hệ điều hành, "
     "cloud, chip, GPU, hiệu năng, kiến trúc hệ thống, lỗ hổng hay sự cố lớn ảnh hưởng tới dev, bài kỹ thuật chuyên sâu.\n"
     "SKIP: mọi thứ khác: chính trị, luật, quyền riêng tư nói chung, kinh doanh, gọi vốn, drama công ty, chia tay một dịch vụ, "
     "câu chuyện cá nhân, ý kiến chung chung về AI, khoa học hoặc vũ trụ không liên quan phần mềm, truyện tranh, game, "
-    "văn hoá, lịch sử, tuyển dụng, sự kiện, khuyến mãi.\n"
+    "máy tính cổ, văn hoá, lịch sử, tuyển dụng, sự kiện, khuyến mãi.\n"
     "Ví dụ: 'Mistral 5 Nano and Flash' -> MODEL. 'Claude Code now supports voice conversations' -> TOOL. "
     "'4k malicious agent skills on skills.sh deliver a Windows infostealer' -> ECO. 'Postgres 19 Beta 1 released' -> TECH. "
     "'Nvidia unveils Rubin GPU architecture' -> TECH. 'The end of Anna's Archive' -> SKIP. "
     "'Canada just passed privacy-destroying Bill C-22' -> SKIP. 'Starship Caught' -> SKIP. 'Internet Friends' (xkcd) -> SKIP. "
-    "'Goodbye, Anthropic' -> SKIP.")
+    "'Goodbye, Anthropic' -> SKIP. 'Opus 5.6 and Sonnet 5.6' -> MODEL. "
+    "'Claude Opus 5.6 and Claude Sonnet 5.6 in GitHub Copilot' -> TOOL. 'Claude won't finish an XSS audit' -> MODEL. "
+    "'The A1200 from a power user's perspective' -> SKIP. 'Introducing Autonomous WAF' -> TECH.")
 REL_TAB = {"MODEL": "models", "TOOL": "tools", "ECO": "eco", "TECH": "tech", "SKIP": None}
 
 
-def relevance_filter(items, limit_s=20 * 60):
+def relevance_filter(items, limit_s=30 * 60):
     """Tin dạng bài viết: model AI chấm MODEL/TOOL/ECO/TECH/SKIP. Repo và model trên Hugging Face giữ nguyên.
     Không chạy được model thì giữ cách phân loại bằng từ khoá như cũ."""
     try:
